@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.8.0';
+  const APP_VERSION = '3.9.0';
 
   function loadInitialProject() {
     try {
@@ -1730,8 +1730,66 @@
     const hr = evalRes.hbbRes;
     const bb = project.mainBusbar;
     const maxScenarioW = Math.max(100, ...allScenarios.map((s) => s.result.totals.grandTotalW));
+    const cmp = window.SGPhysics.evaluatePreviousMethodComparison(project, evalRes);
+    const ct = cmp.totals;
+    const pinned = project.pinnedBaseline || null;
 
     el.innerHTML = `
+      <div class="card">
+        <h3>
+          Previous Screening Method vs. New IEC 60439 / 61439 Method — Comparison &amp; Justification
+          <div class="action-row">
+            <button class="btn btn-sm btn-secondary" id="sched-pin-baseline" title="Pin current switchboard totals as your custom baseline before making physical changes">📌 ${pinned ? 'Update Pinned Baseline' : 'Pin Current Board as Baseline'}</button>
+            ${pinned ? `<button class="btn btn-sm btn-secondary" id="sched-clear-pin" title="Clear pinned custom baseline">✕ Clear Pin</button>` : ''}
+            <button class="btn btn-sm btn-primary" id="sched-export-word" title="Download Word Calc Note (.doc) including this Comparison & Justification Bridge">📝 Export Comparison Word (.doc)</button>
+          </div>
+        </h3>
+        ${
+          pinned
+            ? `<div class="notice-box" style="margin-bottom:8px;border-left:3px solid var(--accent);">
+                <strong>📌 Pinned Baseline (${esc(pinned.label)} · ${esc(pinned.savedAt)}):</strong>
+                Base <strong>${Number(pinned.baseKW || 0).toFixed(3)} kW</strong> (Design +${pinned.marginPct}%: <strong>${Number(pinned.designKW || 0).toFixed(3)} kW</strong>) →
+                Current Base <strong>${evalRes.totals.grandTotalKW.toFixed(3)} kW</strong> (Design: <strong>${ct.newDesignKW.toFixed(3)} kW</strong>) ·
+                Net Change: <strong style="color:${ct.newDesignKW <= Number(pinned.designKW || 0) ? '#4ade80' : 'var(--warm)'};">${(ct.newDesignKW - Number(pinned.designKW || 0)) >= 0 ? '+' : ''}${(ct.newDesignKW - Number(pinned.designKW || 0)).toFixed(3)} kW</strong>
+              </div>`
+            : ''
+        }
+        <table class="data-table" style="font-size:11.5px;">
+          <thead>
+            <tr>
+              <th>Category</th>
+              <th class="num">Previous Method (W)</th>
+              <th class="num">New IEC Method (W)</th>
+              <th class="num">Change (W / %)</th>
+              <th>What Changed &amp; Engineering Justification</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${cmp.rows
+              .map(
+                (r) => `
+              <tr>
+                <td><strong>${esc(r.label)}</strong></td>
+                <td class="num">${r.prevW.toFixed(1)}</td>
+                <td class="num"><strong>${r.newW.toFixed(1)}</strong></td>
+                <td class="num" style="color:${r.deltaW <= 0 ? '#4ade80' : 'var(--warm)'};font-weight:700;">${r.deltaW >= 0 ? '+' : ''}${r.deltaW.toFixed(1)} W${r.prevW > 0.1 ? ` (${r.deltaPct >= 0 ? '+' : ''}${r.deltaPct.toFixed(0)}%)` : ''}</td>
+                <td style="font-size:11px;color:var(--text-1);">${esc(r.reason)}</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td>Switchboard Base / Design (+${cmp.marginPct}%)</td>
+              <td class="num">${ct.prevBaseKW.toFixed(3)} / ${ct.prevDesignKW.toFixed(3)} kW</td>
+              <td class="num">${ct.newBaseKW.toFixed(3)} / ${ct.newDesignKW.toFixed(3)} kW</td>
+              <td class="num" style="color:${ct.deltaDesignKW <= 0 ? '#4ade80' : 'var(--warm)'};">${ct.deltaDesignKW >= 0 ? '+' : ''}${ct.deltaDesignKW.toFixed(3)} kW (${ct.deltaDesignPct.toFixed(1)}%)</td>
+              <td style="font-size:11px;">Room Airflow: ${ct.prevRoomVent.reqFlowLs.toFixed(0)} → <strong>${ct.newRoomVent.reqFlowLs.toFixed(0)} L/s</strong> (${ct.prevRoomVent.ach.toFixed(1)} → <strong>${ct.newRoomVent.ach.toFixed(1)} ACH</strong>)</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
       <div class="card">
         <h3>
           4-Scenario Heat Output Comparison (kW)
@@ -1973,6 +2031,39 @@
         </div>
       </div>
     `;
+
+    const pinBtn = document.getElementById('sched-pin-baseline');
+    if (pinBtn) {
+      pinBtn.addEventListener('click', () => {
+        pushUndo();
+        project.pinnedBaseline = {
+          label: `${project.meta.projectName} (${evalRes.scenario})`,
+          savedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          baseKW: evalRes.totals.grandTotalKW,
+          designKW: ct.newDesignKW,
+          prevDesignKW: ct.prevDesignKW,
+          marginPct: cmp.marginPct,
+        };
+        renderAll();
+      });
+    }
+    const clearPinBtn = document.getElementById('sched-clear-pin');
+    if (clearPinBtn) {
+      clearPinBtn.addEventListener('click', () => {
+        pushUndo();
+        project.pinnedBaseline = null;
+        renderAll();
+      });
+    }
+    const schedWordBtn = document.getElementById('sched-export-word');
+    if (schedWordBtn) {
+      schedWordBtn.addEventListener('click', () => {
+        window.SGReport.exportWordCalcNote(project, evalRes, allScenarios, null);
+        const orig = schedWordBtn.textContent;
+        schedWordBtn.textContent = '✓ Word Downloaded!';
+        setTimeout(() => (schedWordBtn.textContent = orig), 1800);
+      });
+    }
 
     el.querySelectorAll('[data-explain-direct]').forEach((btn) => {
       btn.addEventListener('click', () => openExplain(btn.dataset.explainDirect));
@@ -2337,6 +2428,22 @@
   }
 
   // --- TAB 6: Configurable Report & Output Builder ---
+  async function triggerExcelWorkbookExport(btnEl) {
+    const orig = btnEl ? btnEl.textContent : '';
+    try {
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ Building .xlsx…'; }
+      await window.SGXlsxExport.exportExcelWorkbook(project);
+      if (btnEl) {
+        btnEl.textContent = '✓ Excel Exported!';
+        setTimeout(() => { btnEl.textContent = orig; btnEl.disabled = false; }, 2200);
+      }
+    } catch (err) {
+      console.error('Excel export failed:', err);
+      alert('Excel workbook export failed: ' + err.message);
+      if (btnEl) { btnEl.textContent = orig; btnEl.disabled = false; }
+    }
+  }
+
   function triggerConfiguredPrint(evalRes, allScenarios) {
     const rcfg = window.SGState.ensureReportConfig(project);
     const isCalcNote = rcfg.outputFormat === 'calc_note' || project.appMode === 'simple';
@@ -3364,6 +3471,7 @@
         window.SGState.clearSavedData();
         project = window.SGState.createDefaultProject();
       } else if (v === 'default') project = window.SGState.createDefaultProject();
+      else if (v === 'level2_essential') project = window.SGState.createLevel2EssentialProject();
       else if (v === 'dual') project = window.SGState.createDualIncomerProject();
       else if (v === 'blank') project = window.SGState.createBlankProject();
       selection = { type: 'mainBusbar' };
@@ -3469,22 +3577,6 @@
         alert('Could not create share link: ' + err.message);
       }
     });
-
-    async function triggerExcelWorkbookExport(btnEl) {
-      const orig = btnEl ? btnEl.textContent : '';
-      try {
-        if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ Building .xlsx…'; }
-        await window.SGXlsxExport.exportExcelWorkbook(project);
-        if (btnEl) {
-          btnEl.textContent = '✓ Excel Exported!';
-          setTimeout(() => { btnEl.textContent = orig; btnEl.disabled = false; }, 2200);
-        }
-      } catch (err) {
-        console.error('Excel export failed:', err);
-        alert('Excel workbook export failed: ' + err.message);
-        if (btnEl) { btnEl.textContent = orig; btnEl.disabled = false; }
-      }
-    }
 
     const btnXlsx = document.getElementById('btn-export-xlsx');
     if (btnXlsx) btnXlsx.addEventListener('click', () => triggerExcelWorkbookExport(btnXlsx));

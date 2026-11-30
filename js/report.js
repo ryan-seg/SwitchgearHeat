@@ -1352,6 +1352,98 @@ window.SGReport = (function () {
     const totalCircTakeoffW = circuitAuditRows.reduce((s, c) => s + c.takeoffAndCableW, 0);
     const avgAirTempC = (rv.tAmb + rv.tMax) / 2;
 
+    // Executive Comparison: Previous Method (Conservative 90°C Screening) vs New IEC 60439/61439 Method
+    const cmp = window.SGPhysics.evaluatePreviousMethodComparison(activeProject, activeEval);
+    const ct = cmp.totals;
+    const pinned = project.pinnedBaseline || null;
+    const pinnedBannerHtml = pinned
+      ? `<div class="cn-eq" style="text-align:left;border-left-color:#0f766e;background:#f0fdfa;">
+          <strong>Pinned Design Baseline Comparison (${esc(pinned.label)} · saved ${esc(pinned.savedAt)}):</strong><br/>
+          Pinned Baseline Switchboard Base: <strong>${Number(pinned.baseKW || 0).toFixed(3)}&nbsp;kW</strong> (Design +${pinned.marginPct}%: <strong>${Number(pinned.designKW || 0).toFixed(3)}&nbsp;kW</strong>) →
+          Current Design Base: <strong>${swgBaseKW.toFixed(3)}&nbsp;kW</strong> (Design +${marginPct}%: <strong>${swgDesignKW.toFixed(3)}&nbsp;kW</strong>) ·
+          Net Change: <strong>${(swgDesignKW - Number(pinned.designKW || 0)) >= 0 ? '+' : ''}${(swgDesignKW - Number(pinned.designKW || 0)).toFixed(3)}&nbsp;kW (${Number(pinned.designKW || 0) > 0.001 ? (((swgDesignKW - Number(pinned.designKW || 0)) / Number(pinned.designKW || 0)) * 100).toFixed(1) : '0.0'}%)</strong>.
+        </div>`
+      : '';
+
+    const comparisonSectionHtml = `
+      <h2>6.0 &nbsp; Executive Comparison — Previous Screening Method vs. New IEC 60439 / 61439 Method</h2>
+      <p>To transparently justify the reduction in calculated heat dissipation compared with the previous conservative manual screening method, the table below evaluates the <strong>exact same switchboard configuration</strong> under both methodologies and explains the engineering basis for every change:</p>
+      ${pinnedBannerHtml}
+      <table class="cn-table cn-table-sm">
+        <thead>
+          <tr>
+            <th style="width:17%;">Heat Loss Category</th>
+            <th class="num" style="width:11%;">Previous Method (W)</th>
+            <th class="num" style="width:11%;">New IEC Method (W)</th>
+            <th class="num" style="width:13%;">Change (W / %)</th>
+            <th style="width:48%;">What Changed &amp; Engineering Justification</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${cmp.rows
+            .map(
+              (row) => `
+            <tr>
+              <td><strong>${esc(row.label)}</strong></td>
+              <td class="num">${row.prevW.toFixed(1)}</td>
+              <td class="num">${row.newW.toFixed(1)}</td>
+              <td class="num"><strong>${row.deltaW >= 0 ? '+' : ''}${row.deltaW.toFixed(1)} W</strong><br><span class="cn-note">(${row.prevW > 0.1 ? `${row.deltaPct >= 0 ? '+' : ''}${row.deltaPct.toFixed(1)}%` : 'New item'})</span></td>
+              <td><strong>Previous:</strong> ${esc(row.prevBasis)}.<br><strong>New IEC:</strong> ${esc(row.newBasis)}.<br><em>Reason:</em> ${esc(row.reason)}</td>
+            </tr>`
+            )
+            .join('')}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td><strong>Switchboard Base Total</strong></td>
+            <td class="num"><strong>${ct.prevBaseW.toFixed(0)} W (${ct.prevBaseKW.toFixed(3)} kW)</strong></td>
+            <td class="num"><strong>${ct.newBaseW.toFixed(0)} W (${ct.newBaseKW.toFixed(3)} kW)</strong></td>
+            <td class="num"><strong>${ct.deltaBaseW >= 0 ? '+' : ''}${(ct.deltaBaseW / 1000).toFixed(3)} kW (${ct.deltaBasePct.toFixed(1)}%)</strong></td>
+            <td>Direct methodology refinement on identical switchboard hardware &amp; loads</td>
+          </tr>
+          <tr>
+            <td><strong>Switchboard Design (+${marginPct}% Margin)</strong></td>
+            <td class="num"><strong>${ct.prevDesignKW.toFixed(3)} kW</strong></td>
+            <td class="num"><strong>${ct.newDesignKW.toFixed(3)} kW</strong></td>
+            <td class="num"><strong>${ct.deltaDesignKW >= 0 ? '+' : ''}${ct.deltaDesignKW.toFixed(3)} kW (${ct.deltaDesignPct.toFixed(1)}%)</strong></td>
+            <td>Previous: Busbar + Components×${marginMult.toFixed(2)} · New: Total Base×${marginMult.toFixed(2)}</td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <h4>Impact on Switchroom Cooling &amp; Ventilation Sizing</h4>
+      <table class="cn-table cn-table-sm">
+        <thead>
+          <tr>
+            <th>Cooling Parameter</th>
+            <th class="num">Previous Method</th>
+            <th class="num">New IEC Method</th>
+            <th>Engineering Impact</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Total Room Design Heat Load (Q<sub>design</sub>)</strong></td>
+            <td class="num">${ct.prevRoomVent.designHeatKW.toFixed(3)} kW</td>
+            <td class="num"><strong>${ct.newRoomVent.designHeatKW.toFixed(3)} kW</strong></td>
+            <td>Includes Switchboard (+${marginPct}%) + Dist Fuseboards/Tx (${rv.auxEquipKW.toFixed(3)} kW) + Other (${rv.otherHeatKW.toFixed(2)} kW)</td>
+          </tr>
+          <tr>
+            <td><strong>Required Cooling Airflow &amp; ACH</strong></td>
+            <td class="num">${ct.prevRoomVent.reqFlowLs.toFixed(0)} L/s (${ct.prevRoomVent.ach.toFixed(1)} ACH)</td>
+            <td class="num"><strong>${ct.newRoomVent.reqFlowLs.toFixed(0)} L/s (${ct.newRoomVent.ach.toFixed(1)} ACH)</strong></td>
+            <td>Airflow change: <strong>${(ct.newRoomVent.reqFlowLs - ct.prevRoomVent.reqFlowLs).toFixed(0)} L/s</strong> (${(ct.newRoomVent.reqFlowM3h - ct.prevRoomVent.reqFlowM3h).toFixed(0)} m³/h)</td>
+          </tr>
+          <tr>
+            <td><strong>Ventilation Verdict</strong></td>
+            <td>${esc(ct.prevRoomVent.verdictTitle)}</td>
+            <td><strong>${esc(ct.newRoomVent.verdictTitle)}</strong></td>
+            <td>Natural stack capacity: ${ct.newRoomVent.natCapacityKW.toFixed(2)} kW (Est. temp ${ct.prevRoomVent.estNatRoomTempC.toFixed(1)}°C → <strong>${ct.newRoomVent.estNatRoomTempC.toFixed(1)}°C</strong>)</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+
     return `
       <div class="calc-note-doc">
         <div class="cn-doc-header">
@@ -1365,6 +1457,8 @@ window.SGReport = (function () {
             <tr><td><strong>Scenario:</strong></td><td colspan="3">${esc(scenLabel)} · ${isCons ? 'Simple Conservative Screening (90°C)' : isSimple ? 'Simple Mode (IEC Realistic Tapered)' : 'Detailed Mode (IEC 60439 / 61439)'}</td></tr>
           </table>
         </div>
+
+        ${comparisonSectionHtml}
 
         <h2>6.1 &nbsp; ${esc(project.meta.projectName)}</h2>
         <p>The switchboard heat dissipation is based upon the busbar construction, protective device/fuse selections, and motor loads defined in the Single Line Diagram (${voltageLL}&nbsp;V L-L / ${voltagePh.toFixed(0)}&nbsp;V L-N, ${cfg.frequencyHz}&nbsp;Hz, ${cfg.poles}, Board Rated Diversity Factor RDF&nbsp;=&nbsp;${(boardRdf * 100).toFixed(0)}%).</p>

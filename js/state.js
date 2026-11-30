@@ -1281,11 +1281,146 @@ window.SGState = (function () {
     }
   }
 
+  /**
+   * Level 2 Essential Switchboard Preset — Matches User's Original Manual Calculation Baseline (~4.85 kW)
+   * 1250A 2x75x6mm Cu (900 mm²), 8 columns (6.75 m total), 1x1250A HRC incomer,
+   * 2x160A + 5x125A + 4x80A + 1x40A + 2x32A + 1x20A Eaton NH fuses, 2x75kW DOL, 1x11kW VSD,
+   * +20% future capacity margin, plus 3 Switchroom Distribution Fuseboards (63A 8-Way TP&N, 32A 4-Way TP&N, 32A 6-Way DP).
+   */
+  function createLevel2EssentialProject() {
+    const lib = window.SGCatalog.DEFAULT_DEVICE_TEMPLATES.map((t) => window.SGCatalog.cloneTemplate(t));
+    const vbbStd = {
+      label: 'Vertical Dropper (1250A)',
+      ratedCurrentA: 1250,
+      certRef: 'Type 439 Cert — 2×75×6mm (900 mm²)',
+      material: 'cu_100',
+      barsPerPhase: 2,
+      widthMm: 75,
+      thicknessMm: 6,
+      gapMm: 6,
+      phaseSpacingMm: 120,
+      orientation: 'edge',
+      operatingTempC: 70,
+      acFactorMode: 'manual',
+      manualSFactor: 1.2,
+      enclosureEddyFactor: 0.02,
+      neutralSizeRatio: 0.5,
+    };
+    const mkCol = (idx, name, tiers) => ({
+      id: `l2-col-${idx}`,
+      name,
+      widthMm: 844, // 8 × 844 mm ≈ 6.75 m total switchboard length
+      verticalBusbar: Object.assign({}, vbbStd),
+      tiers,
+    });
+
+    const project = {
+      schemaVersion: 2,
+      uiMode: 'detailed',
+      meta: {
+        projectName: 'Level 2 Essential Switchboard',
+        projectNumber: 'L2-ESS-TH-001',
+        engineer: 'CE&I Engineering',
+        date: new Date().toISOString().slice(0, 10),
+        revision: 'Rev B (IEC Refined vs Original 4.85 kW Baseline)',
+      },
+      config: {
+        voltageV: 400,
+        frequencyHz: 50,
+        poles: '3P+N',
+        diversityFactorRDF: 0.85,
+        ambientTempC: 30,
+        hvacSafetyMarginPct: 20,
+        boltedJointResistanceMicroOhm: 15,
+        panelHeightMm: 2200,
+        panelDepthMm: 800,
+        hbbPosition: 'top',
+        hbbZoneHeightMm: 400,
+        cableZoneHeightMm: 300,
+        installationType: 'freestanding',
+        auxiliaryLossesW: 120,
+        defaultColumnWidthMm: 844,
+      },
+      mainBusbar: {
+        label: 'Main Horizontal Busbar (1250A Cu)',
+        ratedCurrentA: 1250,
+        certRef: 'Type 439 Cert — 2×75×6mm Cu (900 mm²)',
+        material: 'cu_100',
+        barsPerPhase: 2,
+        widthMm: 75,
+        thicknessMm: 6,
+        gapMm: 6,
+        phaseSpacingMm: 120,
+        orientation: 'edge',
+        operatingTempC: 70,
+        acFactorMode: 'manual',
+        manualSFactor: 1.2,
+        enclosureEddyFactor: 0.02,
+        neutralSizeRatio: 0.5,
+      },
+      defaultVerticalBusbar: Object.assign({}, vbbStd),
+      columns: [
+        mkCol(1, 'COL-01 Incomer', [
+          makeTierFromTemplate('hrc-1250', { id: 'l2-inc-1', tag: 'INC-1', description: '1250A HRC Incomer Fuse (1250NHG4G)', role: 'incomer', status: 'active', heightMm: 700 }, lib),
+        ]),
+        mkCol(2, 'COL-02 Motor Starters', [
+          makeTierFromTemplate('dol-55kw', { id: 'l2-dol-1', tag: 'M-101', description: '75 kW DOL Motor Starter #1', loadInputMode: 'motor_kw', motorKW: 75, ratedCurrentA: 160, loadPercent: 85, efficiency: 0.94, powerFactor: 0.85, heightMm: 420 }, lib),
+          makeTierFromTemplate('dol-55kw', { id: 'l2-dol-2', tag: 'M-102', description: '75 kW DOL Motor Starter #2', loadInputMode: 'motor_kw', motorKW: 75, ratedCurrentA: 160, loadPercent: 85, efficiency: 0.94, powerFactor: 0.85, heightMm: 420 }, lib),
+          makeTierFromTemplate('vsd-11kw', { id: 'l2-vsd-1', tag: 'VSD-103', description: '11 kW Variable Speed Drive', loadInputMode: 'motor_kw', motorKW: 11, loadPercent: 85, efficiency: 0.92, powerFactor: 0.95, heightMm: 420 }, lib),
+        ]),
+        mkCol(3, 'COL-03 160A Feeders', [
+          makeTierFromTemplate('hrc-160-02', { id: 'l2-f160-1', tag: 'F-201', description: '160A Outgoing HRC Fuse #1 (160NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 320 }, lib),
+          makeTierFromTemplate('hrc-160-02', { id: 'l2-f160-2', tag: 'F-202', description: '160A Outgoing HRC Fuse #2 (160NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 320 }, lib),
+        ]),
+        mkCol(4, 'COL-04 125A Feeders A', [
+          makeTierFromTemplate('hrc-125-02', { id: 'l2-f125-1', tag: 'F-301', description: '125A Outgoing HRC Fuse #1 (125NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 280 }, lib),
+          makeTierFromTemplate('hrc-125-02', { id: 'l2-f125-2', tag: 'F-302', description: '125A Outgoing HRC Fuse #2 (125NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 280 }, lib),
+          makeTierFromTemplate('hrc-125-02', { id: 'l2-f125-3', tag: 'F-303', description: '125A Outgoing HRC Fuse #3 (125NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 280 }, lib),
+        ]),
+        mkCol(5, 'COL-05 125A Feeders B', [
+          makeTierFromTemplate('hrc-125-02', { id: 'l2-f125-4', tag: 'F-401', description: '125A Outgoing HRC Fuse #4 (125NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 280 }, lib),
+          makeTierFromTemplate('hrc-125-02', { id: 'l2-f125-5', tag: 'F-402', description: '125A Outgoing HRC Fuse #5 (125NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 280 }, lib),
+        ]),
+        mkCol(6, 'COL-06 80A Feeders', [
+          makeTierFromTemplate('hrc-80-02', { id: 'l2-f80-1', tag: 'F-501', description: '80A Outgoing HRC Fuse #1 (80NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 260 }, lib),
+          makeTierFromTemplate('hrc-80-02', { id: 'l2-f80-2', tag: 'F-502', description: '80A Outgoing HRC Fuse #2 (80NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 260 }, lib),
+          makeTierFromTemplate('hrc-80-02', { id: 'l2-f80-3', tag: 'F-503', description: '80A Outgoing HRC Fuse #3 (80NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 260 }, lib),
+          makeTierFromTemplate('hrc-80-02', { id: 'l2-f80-4', tag: 'F-504', description: '80A Outgoing HRC Fuse #4 (80NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 260 }, lib),
+        ]),
+        mkCol(7, 'COL-07 40A/32A/20A', [
+          makeTierFromTemplate('hrc-40-02', { id: 'l2-f40-1', tag: 'F-601', description: '40A Outgoing HRC Fuse (40NHG02B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 240 }, lib),
+          makeTierFromTemplate('hrc-32-0', { id: 'l2-f32-1', tag: 'F-602', description: '32A Outgoing HRC Fuse #1 (32NHG0B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 220 }, lib),
+          makeTierFromTemplate('hrc-32-0', { id: 'l2-f32-2', tag: 'F-603', description: '32A Outgoing HRC Fuse #2 (32NHG0B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 220 }, lib),
+          makeTierFromTemplate('hrc-20-0', { id: 'l2-f20-1', tag: 'F-604', description: '20A Outgoing HRC Fuse (20NHG0B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 220 }, lib),
+        ]),
+        mkCol(8, 'COL-08 Spare / Interconn', [
+          makeTierFromTemplate('spare-blank', { id: 'l2-sp-1', tag: 'SPARE-1', description: 'Future Expansion / Spare Cubicle', heightMm: 600 }, lib),
+        ]),
+      ],
+      deviceLibrary: lib,
+      activeScenario: 'normal',
+      simpleMode: createDefaultSimpleMode(),
+      room: Object.assign(createDefaultRoomConfig(), {
+        auxEquipment: [
+          { id: 'l2-db-1', type: 'dist_board', name: '63A 8-Way TP&N Distribution Fuseboard', qty: 1, ways: 8, polesPerWay: 3, wPerFuse: 5.5, loadFactor: 1.0 },
+          { id: 'l2-db-2', type: 'dist_board', name: '32A 4-Way TP&N Distribution Fuseboard', qty: 1, ways: 4, polesPerWay: 3, wPerFuse: 4.8, loadFactor: 1.0 },
+          { id: 'l2-db-3', type: 'dist_board', name: '32A 6-Way DP Distribution Fuseboard', qty: 1, ways: 6, polesPerWay: 2, wPerFuse: 4.8, loadFactor: 1.0 },
+        ],
+      }),
+      reportConfig: createDefaultReportConfig(),
+      pinnedBaseline: null,
+    };
+    syncDetailedToSimple(project);
+    project.uiMode = 'detailed';
+    return project;
+  }
+
   return {
     uid,
     makeTierFromTemplate,
     createDefaultProject,
     createDualIncomerProject,
+    createLevel2EssentialProject,
     createBlankProject,
     createDefaultSimpleMode,
     createDefaultRoomConfig,

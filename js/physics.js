@@ -1465,6 +1465,195 @@ window.SGPhysics = (function () {
     };
   }
 
+  /**
+   * Compare the EXACT same active switchboard under:
+   *  (A) Previous Method — Conservative Manual Screening (90°C uniform non-tapered busbar across HBB + all VBBs,
+   *      100% rated fuse/breaker watts, 1% of motor kW for DOL/starters, 6% of motor kW for VSDs)
+   *  (B) New Method — Refined IEC 60439 / 61439 / TR 60890 Calculation (evalRes)
+   * Returns a category-by-category delta waterfall + room cooling impact for UI & Word Calc Note.
+   */
+  function evaluatePreviousMethodComparison(project, evalRes) {
+    const cfg = project.config || {};
+    const bb = project.mainBusbar || {};
+    const t = evalRes.totals;
+    const hr = evalRes.hbbRes;
+    const cols = project.columns || [];
+    const marginPct = Number(cfg.hvacSafetyMarginPct || 0);
+    const marginMult = 1 + marginPct / 100;
+
+    // 1. Busbar (Previous: 90°C uniform non-tapered HBB + all feeder VBBs @ 1.8m each)
+    const mat = MATERIALS[bb.material] || MATERIALS.cu_100;
+    const areaMm2 = hr ? hr.areaMm2 : Math.max(1, Number(bb.barsPerPhase || 1) * Number(bb.widthMm || 75) * Number(bb.thicknessMm || 6));
+    const rho90_ohmMm2 = mat.rho20 * (1 + mat.alpha20 * (90 - 20));
+    const rDc90_uOhm = (rho90_ohmMm2 / areaMm2) * 1e6;
+    const kAcPrev = Number(bb.manualSFactor || (hr ? hr.kAcUsed : 1.2) || 1.2);
+    const rAc90_uOhm = rDc90_uOhm * kAcPrev;
+
+    const iDesignPrev = Math.max(0, t.totalIncomerCurrentA || 0);
+    const wPerMPhasePrev = iDesignPrev * iDesignPrev * (rAc90_uOhm * 1e-6);
+    const wPerM3PhPrev = wPerMPhasePrev * 3;
+    const totalBoardWidthM = cols.reduce((s, c) => s + (Number(c.widthMm) || 800) / 1000, 0) || 4.0;
+    const vbbDropperCols = Math.max(1, cols.filter((c) => (c.tiers || []).some((tr) => tr.role === 'feeder' || tr.role === 'interconnector')).length || cols.length);
+    const vbbLenEachM = 1.8;
+    const prevHbbW = wPerM3PhPrev * totalBoardWidthM;
+    const prevVbbW = wPerM3PhPrev * vbbDropperCols * vbbLenEachM;
+    const prevBusbarW = prevHbbW + prevVbbW;
+    const newBusbarW = t.totalBusbarW;
+
+    // 2. Active Device Categories (Previous vs New)
+    const activeRows = (evalRes.deviceRows || []).filter((r) => r.isActive && r.role !== 'spacer');
+    const devLib = project.deviceLibrary || (window.SGCatalog && window.SGCatalog.DEFAULT_DEVICE_LIBRARY) || [];
+
+    let prevIncW = 0;
+    let newIncW = 0;
+    let prevOutW = 0;
+    let newOutW = 0;
+    let prevStarterW = 0;
+    let newStarterW = 0;
+    let prevVsdW = 0;
+    let newVsdW = 0;
+
+    activeRows.forEach((r) => {
+      let tier = {};
+      try { tier = cols[r.colIndex].tiers[r.tierIndex] || {}; } catch (e) {}
+      const tpl = devLib.find((x) => x.id === tier.templateId) || null;
+      const c = String(r.category || '').toLowerCase();
+      const d = String(r.description || '').toLowerCase();
+      const isVsd = c.includes('vsd') || c.includes('drive') || c.includes('inverter') || d.includes('vsd');
+      const isStarter = !isVsd && (c.includes('starter') || c.includes('motor') || d.includes('dol') || d.includes('soft starter') || d.includes('star-delta'));
+      const isInc = r.role === 'incomer' || r.role === 'bus_coupler' || r.role === 'coupler' || r.role === 'interconnector';
+
+      const phasesStr = tier.phases || (tpl && tpl.phases) || '3P';
+      const activePoles = phasesStr === '1P' ? 1 : phasesStr === '2P' ? 2 : 3;
+      const nativePhases = (tpl && tpl.phases) || '3P';
+      const nativePoles = nativePhases === '1P' ? 1 : nativePhases === '2P' ? 2 : 3;
+      const poleScale = activePoles / nativePoles;
+
+      if (isInc) {
+        prevIncW += Number(r.ratedLossW || 0) * poleScale;
+        newIncW += Number(r.deviceLossW || 0) + Number(r.cableLossW || 0);
+      } else if (isVsd) {
+        const kw = Number(tier.motorKW || (tpl && tpl.defaultKw) || 15);
+        prevVsdW += kw * 1000 * 0.06;
+        newVsdW += Number(r.deviceLossW || 0);
+      } else if (isStarter) {
+        const kw = Number(tier.motorKW || (tpl && tpl.defaultKw) || 15);
+        prevStarterW += kw * 1000 * 0.01;
+        newStarterW += Number(r.deviceLossW || 0);
+      } else {
+        prevOutW += Number(r.ratedLossW || 0) * poleScale;
+        newOutW += Number(r.deviceLossW || 0);
+      }
+    });
+
+    const prevAuxW = 0; // Previous manual screening typically omitted panel aux or folded into margin
+    const newAuxW = t.totalAuxW || 0;
+
+    // Previous method applied future/margin % to components (or overall); show both Base & Design (+margin%)
+    const prevBaseW = prevBusbarW + prevIncW + prevOutW + prevStarterW + prevVsdW + prevAuxW;
+    const newBaseW = newBusbarW + newIncW + newOutW + newStarterW + newVsdW + newAuxW;
+
+    // Match user's formula: Busbar + (Components) * (1 + margin) vs New: (Busbar + Components) * (1 + margin)
+    const prevDesignKW = (prevBusbarW + (prevIncW + prevOutW + prevStarterW + prevVsdW) * marginMult) / 1000;
+    const newDesignKW = (newBaseW * marginMult) / 1000;
+
+    function mkRow(id, label, prevW, newW, prevBasis, newBasis, reason) {
+      const deltaW = newW - prevW;
+      const deltaPct = prevW > 0.01 ? (deltaW / prevW) * 100 : 0;
+      return { id, label, prevW, newW, deltaW, deltaPct, prevBasis, newBasis, reason };
+    }
+
+    const rows = [
+      mkRow(
+        'busbar',
+        'Busbars (HBB + VBB + Joints)',
+        prevBusbarW,
+        newBusbarW,
+        `90°C (${rAc90_uOhm.toFixed(2)} µΩ/m), uniform ${iDesignPrev.toFixed(0)} A on ${totalBoardWidthM.toFixed(2)}m HBB + ${vbbDropperCols}×1.8m VBB`,
+        `${hr ? hr.tempC : bb.operatingTempC}°C (${hr ? hr.rAcT_uOhmPerM.toFixed(2) : rAc90_uOhm.toFixed(2)} µΩ/m), Kirchhoff tapered segments + joints`,
+        'Current tapers along HBB and down each VBB as circuits branch off (Kirchhoff\'s Law), and operating bar temperature is below the 90 °C thermal limit.'
+      ),
+      mkRow(
+        'incomers',
+        'Incomers, Couplers & Interconnectors',
+        prevIncW,
+        newIncW,
+        '100% rated dissipation P_n at full rated current I_n',
+        'IEC TR 60890 part-load scaling P_fix + P_var·(I_op / I_n)²',
+        'Incomer carries diversified board current I_op < I_n; Joule heating in contacts and fuse links scales with (I_op / I_n)².'
+      ),
+      mkRow(
+        'outgoing',
+        'Outgoing Fuses & Circuit Breakers',
+        prevOutW,
+        newOutW,
+        '100% rated dissipation P_n at I_n for every active feeder',
+        'IEC TR 60890 (I_op / I_n)² scaling + 1P/2P/3P active pole scaling',
+        'Outgoing protective devices operate below nominal fuse/breaker rating (e.g. 70% load produces only 49% of rated Joule heat).'
+      ),
+      mkRow(
+        'starters',
+        'Motor Starters (DOL / Star-Delta / Soft)',
+        prevStarterW,
+        newStarterW,
+        '1% of motor kW rule of thumb (e.g. 750 W for a 75 kW DOL)',
+        'Manufacturer contactor + overload + isolator losses scaled to I_op',
+        'The 1% kW screening rule heavily overstates passive electromechanical starters whose actual contact + coil losses are ~30–100 W.'
+      ),
+      mkRow(
+        'vsds',
+        'Variable Speed Drives (VSDs)',
+        prevVsdW,
+        newVsdW,
+        '6% of running motor kW screening rule',
+        'IEC 61800-9-2 IGBT datasheet curve: P_fix + P_var·(0.25 + 0.75·I_op/I_n)',
+        'Modern IGBT drives achieve 96.5–98% efficiency (typically 2–3.5% loss) rather than the conservative 6% screening allowance.'
+      ),
+      mkRow(
+        'aux',
+        'Panel Auxiliaries (Metering / Relays / Lighting)',
+        prevAuxW,
+        newAuxW,
+        'Not itemized separately (folded into margin)',
+        'Explicitly itemized panel control & auxiliary dissipation',
+        'Added explicitly in the new IEC model for full thermal completeness.'
+      ),
+    ];
+
+    const prevRoomVent = calcRoomVentilation(project.room || {}, prevBaseW / 1000, marginPct);
+    const newRoomVent = calcRoomVentilation(project.room || {}, newBaseW / 1000, marginPct);
+
+    const deltaBaseW = newBaseW - prevBaseW;
+    const deltaBasePct = prevBaseW > 0.01 ? (deltaBaseW / prevBaseW) * 100 : 0;
+    const deltaDesignKW = newDesignKW - prevDesignKW;
+    const deltaDesignPct = prevDesignKW > 0.001 ? (deltaDesignKW / prevDesignKW) * 100 : 0;
+
+    return {
+      rAc90_uOhm,
+      iDesignPrev,
+      totalBoardWidthM,
+      vbbDropperCols,
+      prevHbbW,
+      prevVbbW,
+      marginPct,
+      rows,
+      totals: {
+        prevBaseW,
+        prevBaseKW: prevBaseW / 1000,
+        newBaseW,
+        newBaseKW: newBaseW / 1000,
+        prevDesignKW,
+        newDesignKW,
+        deltaBaseW,
+        deltaBasePct,
+        deltaDesignKW,
+        deltaDesignPct,
+        prevRoomVent,
+        newRoomVent,
+      },
+    };
+  }
+
   return {
     MATERIALS,
     calcBusbarResistance,
@@ -1476,5 +1665,6 @@ window.SGPhysics = (function () {
     evaluateSimpleMode,
     evaluateSwitchgear,
     evaluateAllScenarios,
+    evaluatePreviousMethodComparison,
   };
 })();

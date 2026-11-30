@@ -2102,6 +2102,94 @@ def generate_workbook():
         ws_sum.cell(52, c1, sh).font = FONT_CALC_BOLD; ws_sum.cell(52, c1).fill = FILL_TOTAL; ws_sum.cell(52, c1).border = BORDER_CELL
         cv = ws_sum.cell(52, c1 + 1, sv); cv.font = FONT_INPUT if sv == "" else FONT_LINK; cv.fill = FILL_INPUT if sv == "" else FILL_WHITE; cv.border = BORDER_CELL
 
+    # Section 6: Previous Method (Conservative 90°C Screening) vs New IEC 60439 / 61439 Method Comparison & Justification
+    style_section_bar(ws_sum, 54, 1, 8, "6. PREVIOUS METHOD (CONSERVATIVE 90°C SCREENING) VS. NEW IEC 60439 / 61439 COMPARISON & JUSTIFICATION")
+    ws_sum.row_dimensions[55].height = 24
+    for col_i, htxt in [(1, "Heat Loss Category"), (2, "Previous Method (W)"), (3, "New IEC Method (W)"), (4, "Change (W)"), (5, "Change (%)")]:
+        ch = ws_sum.cell(55, col_i, htxt)
+        ch.font = FONT_HEADER; ch.fill = FILL_HEADER; ch.alignment = ALIGN_C if col_i > 1 else ALIGN_L; ch.border = BORDER_CELL
+    ws_sum.merge_cells("F55:H55")
+    chf = ws_sum.cell(55, 6, "What Changed & Engineering Justification")
+    chf.font = FONT_HEADER; chf.fill = FILL_HEADER; chf.alignment = ALIGN_L
+    for cc in range(6, 9): ws_sum.cell(55, cc).border = BORDER_CELL
+
+    cmp_rows_xl = [
+        (
+            "Busbars (HBB + VBB + Joints)",
+            "=3*('04_Busbar_Segments'!D13^2)*((0.017241*(1+0.00393*70)/MAX(1,'02_Board_&_Busbars'!B51))*'02_Board_&_Busbars'!B59)*((SUM('03_Feeder_Schedule'!C6:C13)/1000)+MAX(1,COUNTIF('03_Feeder_Schedule'!D6:D13,\"<>None\"))*1.8)",
+            "=B25+B26+B27",
+            "90°C uniform full-board current on HBB + all VBBs → Kirchhoff tapered segment currents at operating temp.",
+        ),
+        (
+            "Incomers, Couplers & Interconnectors",
+            "=SUMIFS('03_Feeder_Schedule'!$P$17:$P$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Incomer\",'03_Feeder_Schedule'!$F$17:$F$51,\"Active\")+SUMIFS('03_Feeder_Schedule'!$Q$17:$Q$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Incomer\",'03_Feeder_Schedule'!$F$17:$F$51,\"Active\")+SUMIFS('03_Feeder_Schedule'!$P$17:$P$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Interconnector\",'03_Feeder_Schedule'!$S$17:$S$51,\">0\")+SUMIFS('03_Feeder_Schedule'!$Q$17:$Q$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Interconnector\",'03_Feeder_Schedule'!$S$17:$S$51,\">0\")",
+            "=B28+B30",
+            "100% rated P_n at I_n → IEC TR 60890 part-load scaling P_fix + P_var·(I_op/I_n)².",
+        ),
+        (
+            "Outgoing Fuses & Circuit Breakers",
+            "=SUMIFS('03_Feeder_Schedule'!$P$17:$P$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$F$17:$F$51,\"Active\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*DOL*\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*VSD*\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*Starter*\")+SUMIFS('03_Feeder_Schedule'!$Q$17:$Q$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$F$17:$F$51,\"Active\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*DOL*\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*VSD*\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*Starter*\")",
+            "=SUMIFS('03_Feeder_Schedule'!$U$17:$U$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*DOL*\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*VSD*\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*Starter*\")+SUMIFS('03_Feeder_Schedule'!$V$17:$V$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*DOL*\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*VSD*\",'03_Feeder_Schedule'!$G$17:$G$51,\"<>*Starter*\")",
+            "100% rated fuse/breaker W → IEC TR 60890 (I_op/I_n)² & 1P/2P/3P active pole scaling.",
+        ),
+        (
+            "Motor Starters (DOL / Star-Delta / Soft)",
+            "=SUMIFS('03_Feeder_Schedule'!$J$17:$J$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$F$17:$F$51,\"Active\",'03_Feeder_Schedule'!$I$17:$I$51,\"kW*\",'03_Feeder_Schedule'!$G$17:$G$51,\"*Starter*\")*10",
+            "=SUMIFS('03_Feeder_Schedule'!$U$17:$U$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$G$17:$G$51,\"*Starter*\")+SUMIFS('03_Feeder_Schedule'!$V$17:$V$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$G$17:$G$51,\"*Starter*\")",
+            "1% of motor kW screening rule → Actual manufacturer contactor + overload + isolator losses at I_op.",
+        ),
+        (
+            "Variable Speed Drives (VSDs)",
+            "=SUMIFS('03_Feeder_Schedule'!$J$17:$J$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$F$17:$F$51,\"Active\",'03_Feeder_Schedule'!$I$17:$I$51,\"kW*\",'03_Feeder_Schedule'!$G$17:$G$51,\"*VSD*\")*60",
+            "=SUMIFS('03_Feeder_Schedule'!$U$17:$U$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$G$17:$G$51,\"*VSD*\")+SUMIFS('03_Feeder_Schedule'!$V$17:$V$51,'03_Feeder_Schedule'!$E$17:$E$51,\"Feeder\",'03_Feeder_Schedule'!$G$17:$G$51,\"*VSD*\")",
+            "6% of running kW screening rule → IEC 61800-9-2 IGBT datasheet curve (typically 2–3.5% loss).",
+        ),
+        (
+            "Panel Auxiliaries & Reserve Chambers",
+            "=0",
+            "=B31",
+            "Added explicitly in new IEC model for full thermal completeness.",
+        ),
+    ]
+    for idx, (clbl, f_prev, f_new, just_txt) in enumerate(cmp_rows_xl):
+        r = 56 + idx
+        ws_sum.row_dimensions[r].height = 22
+        bg = FILL_ZEBRA if idx % 2 else FILL_WHITE
+        ws_sum.cell(r, 1, clbl).font = FONT_CALC_BOLD; ws_sum.cell(r, 1).fill = bg; ws_sum.cell(r, 1).border = BORDER_CELL
+        c_p = ws_sum.cell(r, 2, f_prev); c_p.font = FONT_CALC; c_p.fill = bg; c_p.alignment = ALIGN_R; c_p.number_format = "#,##0.0"; c_p.border = BORDER_CELL
+        c_n = ws_sum.cell(r, 3, f_new); c_n.font = FONT_CALC_BOLD; c_n.fill = bg; c_n.alignment = ALIGN_R; c_n.number_format = "#,##0.0"; c_n.border = BORDER_CELL
+        c_d = ws_sum.cell(r, 4, f"=C{r}-B{r}"); c_d.font = FONT_CALC_BOLD; c_d.fill = bg; c_d.alignment = ALIGN_R; c_d.number_format = "+#,##0.0;-#,##0.0;0.0"; c_d.border = BORDER_CELL
+        c_dp = ws_sum.cell(r, 5, f"=IF(B{r}>0,D{r}/B{r},0)"); c_dp.font = FONT_CALC; c_dp.fill = bg; c_dp.alignment = ALIGN_R; c_dp.number_format = "+0.0%;-0.0%;0.0%"; c_dp.border = BORDER_CELL
+        ws_sum.merge_cells(start_row=r, start_column=6, end_row=r, end_column=8)
+        cj = ws_sum.cell(r, 6, just_txt); cj.font = FONT_HINT; cj.fill = bg; cj.alignment = ALIGN_L
+        for cc in range(6, 9): ws_sum.cell(r, cc).border = BORDER_CELL
+
+    # Row 62: Base Total (W)
+    ws_sum.row_dimensions[62].height = 22
+    ws_sum.cell(62, 1, "TOTAL SWITCHBOARD BASE HEAT (W)").font = FONT_TOTAL
+    ws_sum.cell(62, 2, "=SUM(B56:B61)").number_format = "#,##0.0"
+    ws_sum.cell(62, 3, "=SUM(C56:C61)").number_format = "#,##0.0"
+    ws_sum.cell(62, 4, "=C62-B62").number_format = "+#,##0.0;-#,##0.0;0.0"
+    ws_sum.cell(62, 5, "=IF(B62>0,D62/B62,0)").number_format = "+0.0%;-0.0%;0.0%"
+    ws_sum.merge_cells("F62:H62")
+    ws_sum.cell(62, 6, "=\"Previous: \"&TEXT(B62/1000,\"0.000\")&\" kW → New IEC: \"&TEXT(C62/1000,\"0.000\")&\" kW (\"&TEXT(E62,\"+0.0%;-0.0%\")&\")\"")
+    for cc in range(1, 9):
+        ws_sum.cell(62, cc).fill = FILL_TOTAL; ws_sum.cell(62, cc).border = BORDER_TOTAL; ws_sum.cell(62, cc).font = FONT_TOTAL
+        if 2 <= cc <= 5: ws_sum.cell(62, cc).alignment = ALIGN_R
+
+    # Row 63: Design Total with Margin (kW)
+    ws_sum.row_dimensions[63].height = 24
+    ws_sum.cell(63, 1, "DESIGN HEAT WITH MARGIN (kW)").font = FONT_TOTAL
+    ws_sum.cell(63, 2, "=(B56+SUM(B57:B60)*(1+'02_Board_&_Busbars'!B26))/1000").number_format = '0.000 "kW"'
+    ws_sum.cell(63, 3, "=(C62*(1+'02_Board_&_Busbars'!B26))/1000").number_format = '0.000 "kW"'
+    ws_sum.cell(63, 4, "=C63-B63").number_format = '+0.000;-0.000;0.000 "kW"'
+    ws_sum.cell(63, 5, "=IF(B63>0,D63/B63,0)").number_format = "+0.0%;-0.0%;0.0%"
+    ws_sum.merge_cells("F63:H63")
+    ws_sum.cell(63, 6, "Design basis feeding Switchroom Cooling & Ventilation (Tab 07_Room_Ventilation)")
+    for cc in range(1, 9):
+        ws_sum.cell(63, cc).fill = FILL_HERO; ws_sum.cell(63, cc).border = BORDER_TOTAL; ws_sum.cell(63, cc).font = FONT_TOTAL
+        if 2 <= cc <= 5: ws_sum.cell(63, cc).alignment = ALIGN_R
+
     for i, w in enumerate([34, 15, 15, 17, 18, 14, 15, 16], 1):
         ws_sum.column_dimensions[get_column_letter(i)].width = w
     configure_print(ws_sum, landscape=True, fit_width=1, fit_height=1)
@@ -2281,7 +2369,7 @@ def generate_workbook():
     try:
         wb.save(final_path)
     except PermissionError:
-        final_path = OUTPUT_PATH.replace(".xlsx", "_v3.6.xlsx")
+        final_path = OUTPUT_PATH.replace(".xlsx", "_v3.9.xlsx")
         wb.save(final_path)
         print(f"NOTE: Original file is open in Excel; saved updated workbook to: {final_path}")
 
