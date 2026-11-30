@@ -1,5 +1,5 @@
 {
-  "version": "3.7.0",
+  "version": "3.8.0",
   "released": "2026-11-30",
-  "notes": "Added formal Engineering Calculation Note (Section 6.1 / 6.2 / 6.3 / Appendix A) with live worked equations, Microsoft Word (.doc) export, and Print/PDF preview."
+  "notes": "Upgraded Word Calculation Note with full step-by-step busbar derivation (Steps 1-6 + HBB span table), complete Appendix A for all active devices, and new Appendix B (Table B.1 VBB segments + Table B.2 circuit-by-circuit I_op and scaled loss calculations)."
 }

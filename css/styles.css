@@ -2228,6 +2228,27 @@ input[type="number"] {
   background: #e2e8f0;
   font-weight: 700;
 }
+.calc-note-doc .cn-table tfoot td {
+  background: #f1f5f9;
+  font-weight: 700;
+}
+.calc-note-doc .cn-table td.num,
+.calc-note-doc .cn-table th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+.calc-note-doc .cn-table-sm {
+  font-size: 11px;
+}
+.calc-note-doc .cn-table-sm th,
+.calc-note-doc .cn-table-sm td {
+  padding: 4px 6px;
+}
+.calc-note-doc code {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 10.5px;
+  color: #0f172a;
+}
 .calc-note-doc .cn-meta-table {
   width: 100%;
   border-collapse: collapse;
