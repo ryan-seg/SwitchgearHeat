@@ -221,19 +221,27 @@ def build_library_data():
         ("16NHG000B",  "NH000", 16,   2.3,   1.5,  160),
         ("16NHG0B",    "NH0",   16,   3.0,   1.5,  180),
         ("20NHG000B",  "NH000", 20,   2.6,   1.8,  160),
+        ("20NHG0B",    "NH0",   20,   3.5,   1.8,  180),
         ("25NHG000B",  "NH000", 25,   3.1,   2.1,  160),
         ("32NHG000B",  "NH000", 32,   3.4,   2.4,  160),
+        ("32NHG0B",    "NH0",   32,   4.8,   2.4,  180),
         ("35NHG000B",  "NH000", 35,   3.6,   2.7,  160),
         ("40NHG000B",  "NH000", 40,   3.9,   3.0,  180),
+        ("40NHG02B",   "NH02",  40,   5.0,   3.0,  220),
         ("50NHG000B",  "NH000", 50,   4.2,   3.6,  180),
         ("63NHG000B",  "NH000", 63,   4.6,   4.5,  180),
+        ("63NHG02B",   "NH02",  63,   5.5,   4.5,  220),
         ("80NHG000B",  "NH000", 80,   6.1,   6.0,  200),
+        ("80NHG02B",   "NH02",  80,   7.1,   6.0,  220),
         ("100NHG000B", "NH000", 100,  7.4,   7.5,  200),
         ("125NHG00B",  "NH00",  125,  8.8,   9.0,  220),
+        ("125NHG02B",  "NH02",  125,  12.0,  9.0,  240),
         ("160NHG00B",  "NH00",  160,  10.0,  12.0, 240),
+        ("160NHG02B",  "NH02",  160,  12.3,  12.0, 260),
         ("200NHG1B",   "NH1",   200,  15.5,  15.0, 280),
         ("224NHG1B",   "NH1",   224,  17.5,  16.5, 280),
         ("250NHG1B",   "NH1",   250,  19.0,  18.0, 300),
+        ("250NHG02B",  "NH02",  250,  20.0,  18.0, 300),
         ("300NHG2B",   "NH2",   300,  22.5,  20.0, 320),
         ("315NHG2B",   "NH2",   315,  24.0,  21.0, 320),
         ("355NHG2B",   "NH2",   355,  27.0,  23.0, 340),
@@ -396,7 +404,7 @@ def generate_workbook():
     ws_help.sheet_properties.tabColor = "7C3AED"
 
     LIB_START = 5
-    LIB_END = 215
+    LIB_END = 225
     COL_START = 6
     COL_END = 13
     FEED_START = 17
@@ -519,7 +527,7 @@ def generate_workbook():
     dv_sm_bb = DataValidation(type="list", formula1="=$A$37:$A$45", allow_blank=False)
     dv_sm_topo = DataValidation(type="list", formula1='"Single Incomer,Single Incomer + Interconnector (A→B),Dual Incomer + Bus Coupler"', allow_blank=False)
     dv_sm_lib = DataValidation(type="list", formula1=f"={lib_name_rng}", allow_blank=True)
-    dv_sm_basis = DataValidation(type="list", formula1='"Tier Grid,Quick Counts"', allow_blank=False)
+    dv_sm_basis = DataValidation(type="list", formula1='"Tier Grid,Tier Grid (Conservative 90°C),Quick Counts"', allow_blank=False)
     ws_smp.add_data_validation(dv_sm_bb); dv_sm_bb.add("B6")
     ws_smp.add_data_validation(dv_sm_topo); dv_sm_topo.add("B7")
     ws_smp.add_data_validation(dv_sm_lib); dv_sm_lib.add("B11"); dv_sm_lib.add("B13"); dv_sm_lib.add("B15"); dv_sm_lib.add("B49:G54")
@@ -568,12 +576,14 @@ def generate_workbook():
             eff_i  = f"IF({cl}{r_ov_a}<>\"\",{cl}{r_ov_a},{in_e}*0.68*$B$16)"
             ws_smp.cell(r_g, h_i_col, f"=IF(OR({cl}{r_g}=\"\",{role_e}<>\"Feeder\"),0,({eff_i})/IF({is1p_e},3,1))")
 
-            # Hidden helper columns P..U (16..21): Rule-of-Thumb or Per-Cell Override Device Loss (W, with 1P/2P/3P fuse scaling!)
+            # Hidden helper columns P..U (16..21): Rule-of-Thumb or Per-Cell Override Device Loss (W, with 1P/2P/3P fuse scaling + Conservative 90°C option!)
             h_w_col = 16 + c_idx
             ws_smp.cell(r_g, h_w_col,
                 f"=IF(OR({cl}{r_g}=\"\",{role_e}=\"Incomer\",{role_e}=\"Interconnector\"),0,"
                 f"IF({role_e}=\"Spare / Placeholder\",{fx_e},"
-                f"{fx_e}+IF({mod_e}=\"vsd\",{pn_e}*(0.25+0.75*(({eff_i})/MAX(1,{in_e}))),{pn_e}*((({eff_i})/MAX(1,{in_e}))^2)*({act_p}/{nat_p}))))"
+                f"IF($B$20=\"Tier Grid (Conservative 90°C)\","
+                f"{fx_e}+IF({mod_e}=\"vsd\",{pn_e}*2.1,{pn_e}*({act_p}/{nat_p})),"
+                f"{fx_e}+IF({mod_e}=\"vsd\",{pn_e}*(0.25+0.75*(({eff_i})/MAX(1,{in_e}))),{pn_e}*((({eff_i})/MAX(1,{in_e}))^2)*({act_p}/{nat_p})))))"
             )
 
     # Row 55: Column Rule-of-Thumb Load (A) & Row 56: Column Rule-of-Thumb Device Heat (W)
@@ -649,24 +659,27 @@ def generate_workbook():
         ws_smp.row_dimensions[r].height = 21
         mul = "(1+$B$18)" if is_fut else "1"
         has_grid_ic = "COUNTIF($B$49:$G$54,\"*Interconnector*\")>0"
-        ic_a = f"IF($B$20=\"Tier Grid\",IF({has_grid_ic},$B$19,0),IF($B$7=\"Single Incomer + Interconnector (A→B)\",$B$19,0))" if is_n1 else "0"
+        is_grid_m = "OR($B$20=\"Tier Grid\",$B$20=\"Tier Grid (Conservative 90°C)\")"
+        is_cons_m = "($B$20=\"Tier Grid (Conservative 90°C)\")"
+        ic_a = f"IF({is_grid_m},IF({has_grid_ic},$B$19,0),IF($B$7=\"Single Incomer + Interconnector (A→B)\",$B$19,0))" if is_n1 else "0"
         # Local diversified Amps: Tier Grid (sum of Section D grid × mul) vs Quick Counts
         loc_a_cnt = f"(($B$10*{sm_dol_in}*0.65+$B$12*{sm_vsd_in}*0.72+$B$14*{sm_fdr_in}*0.70)*$B$16*{mul}*$B$17)"
         loc_a_grd = f"(SUM($B$55:$G$55)*{mul})"
-        loc_a = f"IF($B$20=\"Tier Grid\",{loc_a_grd},{loc_a_cnt})"
+        loc_a = f"IF({is_grid_m},{loc_a_grd},{loc_a_cnt})"
         ws_smp.cell(r, 1, sc_lbl).font = FONT_CALC_BOLD
         ws_smp.cell(r, 6, f"={loc_a}+{ic_a}").number_format = "#,##0.0"
         # Devices + Incomer + Interconnector W
         dol_w = f"($B$10*({sm_dol_fx}+{sm_dol_pn}*((0.65*$B$16*{mul})^2)))"
         vsd_w = f"($B$12*({sm_vsd_fx}+{sm_vsd_pn}*(0.25+0.75*(0.72*$B$16*{mul}))))"
         fdr_w = f"($B$14*({sm_fdr_fx}+{sm_fdr_pn}*((0.70*$B$16*{mul})^2)))"
-        grd_w = f"(SUM($B$56:$G$56)*({mul}^1.6))"
-        inc_w = f"(18+IF({sm_in}>=2500,480,260)*((F{r}/MAX(1,{sm_in}))^2))"
+        grd_w = f"(SUM($B$56:$G$56)*IF({is_cons_m},{mul},({mul}^1.6)))"
+        inc_w = f"(18+IF({sm_in}>=2500,480,260)*IF({is_cons_m},1,((F{r}/MAX(1,{sm_in}))^2)))"
         ic_w  = f"IF({ic_a}>0,15+195*(({ic_a}/1250)^2)+3*({ic_a}^2)*(0.017241*1.1965/720)*1.05*2.5,0)"
-        ws_smp.cell(r, 5, f"=IF($B$20=\"Tier Grid\",{grd_w},{dol_w}+{vsd_w}+{fdr_w})+{inc_w}+{ic_w}").number_format = "#,##0.0"
-        # Busbars + Joints W (RMS tapered HBB + VBB + splice joints)
-        hbb_rms_sq = f"(({loc_a}^2)/3+({ic_a}^2)+{loc_a}*{ic_a})"
-        bus_w = f"(3*{hbb_rms_sq}*{sm_rac}*0.000001*{sm_len} + 3*({loc_a}/MAX(1,$B$8-1)*0.65)^2*'02_Board_&_Busbars'!$C$60*0.000001*MAX(1,($B$8-1)*1.3) + 3*{hbb_rms_sq}*'02_Board_&_Busbars'!$B$23*0.000001*MAX(1,$B$8-1))"
+        ws_smp.cell(r, 5, f"=IF({is_grid_m},{grd_w},{dol_w}+{vsd_w}+{fdr_w})+{inc_w}+{ic_w}").number_format = "#,##0.0"
+        # Busbars + Joints W (RMS tapered HBB + VBB + splice joints; ×1.034 @ 90°C & non-tapered in Conservative mode)
+        hbb_rms_sq = f"(IF({is_cons_m},(F{r}^2),(({loc_a}^2)/3+({ic_a}^2)+{loc_a}*{ic_a})))"
+        temp_mul_90 = f"IF({is_cons_m},1.034,1)"
+        bus_w = f"({temp_mul_90}*(3*{hbb_rms_sq}*{sm_rac}*0.000001*{sm_len} + 3*({loc_a}/MAX(1,$B$8-1)*IF({is_cons_m},0.9,0.65))^2*'02_Board_&_Busbars'!$C$60*0.000001*MAX(1,($B$8-1)*1.3) + 3*{hbb_rms_sq}*'02_Board_&_Busbars'!$B$23*0.000001*MAX(1,$B$8-1)))"
         ws_smp.cell(r, 4, f"={bus_w}").number_format = "#,##0.0"
         ws_smp.cell(r, 3, f"=D{r}+E{r}+'02_Board_&_Busbars'!$B$24").number_format = "#,##0.0"
         ws_smp.cell(r, 2, f"=C{r}/1000").number_format = "0.000"
@@ -1791,7 +1804,7 @@ def generate_workbook():
     # B27=Est. Room Temp under Natural Louvers Alone °C, B28=ENGINEERING VERDICT!
     rm_calcs = [
         (18, "Switchroom Volume (V = L × W × H)", "=B6*B7*B8", "m³", "#,##0.0", "Floor area = L × W (e.g. 5×5×9 = 225 m³)"),
-        (19, "Total Design Heat Load (Q_design)", "=IF(B15=\"Yes\",B16,'01_Summary'!A13)*(1+'02_Board_&_Busbars'!B26)+B11", "kW", "0.000", "Includes HVAC safety margin + Other Room Heat Gains"),
+        (19, "Total Design Heat Load (Q_design)", "=IF(B15=\"Yes\",B16,'01_Summary'!A13)*(1+'02_Board_&_Busbars'!B26)+B11+B39", "kW", "0.000", "Includes HVAC safety margin + Other Room Heat Gains + Section C Dist Boards / Transformers"),
         (20, "Allowable Temperature Rise (ΔT = T_max − T_amb)", "=B10-B9", "K (°C)", "0.0", "Must be > 2 K for outside-air ventilation; otherwise Active AC required"),
         (21, "Required Cooling Airflow (Litres / second)", "=IF(B20>0.5,(B19/((353/((B9+B10)/2+273.15))*1.005*B20))*1000,0)", "L/s", "#,##0", "Sensible heat balance: V̇ = Q / (ρ · cp · ΔT)"),
         (22, "Required Cooling Airflow (m³ / hour)", "=B21*3.6", "m³/h", "#,##0", "Used to size mechanical extract/supply fans"),
@@ -1828,7 +1841,55 @@ def generate_workbook():
             ws_rm.cell(r, 4, hint).font = FONT_HINT; ws_rm.cell(r, 4).fill = FILL_HERO if is_key else (FILL_ZEBRA if r % 2 else FILL_WHITE)
             for cc in range(4, 7): ws_rm.cell(r, cc).border = BORDER_CELL
 
-    for i, w in enumerate([44, 18, 12, 22, 22, 22], 1):
+    # Section C: Additional Switchroom Equipment — Distribution Fuseboards (TP&N / DP) & Transformers
+    style_section_bar(ws_rm, 31, 1, 6, "C. ADDITIONAL SWITCHROOM EQUIPMENT — DISTRIBUTION FUSEBOARDS (TP&N / DP) & TRANSFORMERS (AUTO-ADDED TO Q_DESIGN)")
+    ws_rm.row_dimensions[32].height = 24
+    for c_idx, hdr in enumerate([
+        "Equipment Description",
+        "Type",
+        "Qty",
+        "Ways×Poles or Load kVA",
+        "W/Fuse or Loss %",
+        "Total Heat (W)",
+    ], 1):
+        ch = ws_rm.cell(32, c_idx, hdr)
+        ch.font = FONT_HEADER; ch.fill = FILL_HEADER; ch.alignment = ALIGN_C; ch.border = BORDER_CELL
+
+    aux_defaults = [
+        (33, "63A 8-Way TP&N Distribution Fuseboard (24 fuses × 5.5W)", "Dist Board", 0, 24, 5.5),
+        (34, "32A 4-Way TP&N Distribution Fuseboard (12 fuses × 4.8W)", "Dist Board", 0, 12, 4.8),
+        (35, "32A 6-Way DP Distribution Fuseboard (12 fuses × 4.8W)", "Dist Board", 0, 12, 4.8),
+        (36, "Switchroom Transformer (96% Eff / 4% Loss @ 80 kVA load)", "Transformer", 0, 80, 4.0),
+        (37, "", "Dist Board", 0, 0, 0),
+        (38, "", "Dist Board", 0, 0, 0),
+    ]
+    for r_aux, desc, etype, qty, p1, p2 in aux_defaults:
+        ws_rm.row_dimensions[r_aux].height = 20
+        c_desc = ws_rm.cell(r_aux, 1, desc); c_desc.font = FONT_INPUT; c_desc.fill = FILL_INPUT; c_desc.alignment = ALIGN_L; c_desc.border = BORDER_CELL
+        c_typ = ws_rm.cell(r_aux, 2, etype); c_typ.font = FONT_INPUT; c_typ.fill = FILL_INPUT; c_typ.alignment = ALIGN_C; c_typ.border = BORDER_CELL
+        c_qty = ws_rm.cell(r_aux, 3, qty); c_qty.font = FONT_INPUT; c_qty.fill = FILL_INPUT; c_qty.alignment = ALIGN_R; c_qty.number_format = "#,##0"; c_qty.border = BORDER_CELL
+        c_p1 = ws_rm.cell(r_aux, 4, p1); c_p1.font = FONT_INPUT; c_p1.fill = FILL_INPUT; c_p1.alignment = ALIGN_R; c_p1.number_format = "#,##0.0"; c_p1.border = BORDER_CELL
+        c_p2 = ws_rm.cell(r_aux, 5, p2); c_p2.font = FONT_INPUT; c_p2.fill = FILL_INPUT; c_p2.alignment = ALIGN_R; c_p2.number_format = "0.00"; c_p2.border = BORDER_CELL
+        c_tot = ws_rm.cell(r_aux, 6, f'=IF(C{r_aux}<=0,0,IF(B{r_aux}="Transformer",C{r_aux}*D{r_aux}*1000*(E{r_aux}/100),C{r_aux}*D{r_aux}*E{r_aux}))')
+        c_tot.font = FONT_CALC_BOLD; c_tot.fill = FILL_ZEBRA if r_aux % 2 else FILL_WHITE; c_tot.alignment = ALIGN_R; c_tot.number_format = '#,##0.0 "W"'; c_tot.border = BORDER_CELL
+
+    dv_aux_type = DataValidation(type="list", formula1='"Dist Board,Transformer"', allow_blank=False)
+    ws_rm.add_data_validation(dv_aux_type)
+    dv_aux_type.add("B33:B38")
+
+    ws_rm.row_dimensions[39].height = 24
+    c_t1 = ws_rm.cell(39, 1, "Total Additional Switchroom Equipment Heat (Added to B19 Q_design)")
+    c_t1.font = FONT_TOTAL; c_t1.fill = FILL_HERO; c_t1.alignment = ALIGN_L; c_t1.border = BORDER_TOTAL
+    c_t2 = ws_rm.cell(39, 2, "=SUM(F33:F38)/1000")
+    c_t2.font = FONT_TOTAL; c_t2.fill = FILL_HERO; c_t2.alignment = ALIGN_R; c_t2.number_format = '0.000 "kW"'; c_t2.border = BORDER_TOTAL
+    ws_rm.merge_cells("C39:E39")
+    c_t3 = ws_rm.cell(39, 3, "Set Qty = 1 on any row above to include Distribution Fuseboards or Transformers in Room Cooling")
+    c_t3.font = FONT_HINT; c_t3.fill = FILL_HERO; c_t3.alignment = ALIGN_L
+    for cc in range(3, 6): ws_rm.cell(39, cc).border = BORDER_TOTAL
+    c_t6 = ws_rm.cell(39, 6, "=SUM(F33:F38)")
+    c_t6.font = FONT_TOTAL; c_t6.fill = FILL_HERO; c_t6.alignment = ALIGN_R; c_t6.number_format = '#,##0.0 "W"'; c_t6.border = BORDER_TOTAL
+
+    for i, w in enumerate([44, 18, 12, 24, 20, 22], 1):
         ws_rm.column_dimensions[get_column_letter(i)].width = w
     configure_print(ws_rm, landscape=True, fit_width=1)
 
@@ -2220,7 +2281,7 @@ def generate_workbook():
     try:
         wb.save(final_path)
     except PermissionError:
-        final_path = OUTPUT_PATH.replace(".xlsx", "_v3.5.xlsx")
+        final_path = OUTPUT_PATH.replace(".xlsx", "_v3.6.xlsx")
         wb.save(final_path)
         print(f"NOTE: Original file is open in Excel; saved updated workbook to: {final_path}")
 

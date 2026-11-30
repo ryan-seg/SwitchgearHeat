@@ -375,10 +375,10 @@ window.SGXlsxExport = (function () {
     const mapLib = indexCells(docLib);
     const mapRm  = indexCells(docRm);
 
-    // 1. Read existing library catalog in sheet8 (06_Device_&_Fuse_Library, rows 5..215)
+    // 1. Read existing library catalog in sheet8 (06_Device_&_Fuse_Library, rows 5..225)
     const excelLib = new Map(); // name -> { inA, pnW, fixW, model }
     let nextCustomLibRow = 5;
-    for (let r = 5; r <= 215; r++) {
+    for (let r = 5; r <= 225; r++) {
       const name = getCellText(mapLib.get(`A${r}`)).trim();
       if (name) {
         excelLib.set(name, {
@@ -433,7 +433,7 @@ window.SGXlsxExport = (function () {
       if (excelLib.has(customKey)) {
         customKey = stripWildcards(`${item.tag || 'Custom'} — ${cleanName} (${wantIn}A, ${wantPn}W)`);
       }
-      if (!excelLib.has(customKey) && nextCustomLibRow <= 215) {
+      if (!excelLib.has(customKey) && nextCustomLibRow <= 225) {
         const rr = nextCustomLibRow++;
         setCellValue(docLib, mapLib, `A${rr}`, customKey);
         setCellValue(docLib, mapLib, `B${rr}`, item.category || 'Custom');
@@ -471,7 +471,16 @@ window.SGXlsxExport = (function () {
     setCellValue(docSmp, mapSmp, 'B17', Math.max(0.2, Math.min(1.0, Number(sm.rdf) || 0.9)));
     setCellValue(docSmp, mapSmp, 'B18', Math.max(0, (Number(sm.futureGrowthPct) || 20) / 100));
     setCellValue(docSmp, mapSmp, 'B19', Math.max(0, Number(sm.n1TransferA) || 850));
-    setCellValue(docSmp, mapSmp, 'B20', sm.inputStyle === 'counts' ? 'Quick Counts' : 'Tier Grid');
+    setCellValue(
+      docSmp,
+      mapSmp,
+      'B20',
+      sm.inputStyle === 'counts'
+        ? 'Quick Counts'
+        : sm.calcBasis === 'conservative'
+        ? 'Tier Grid (Conservative 90°C)'
+        : 'Tier Grid'
+    );
     const smGrid = Array.isArray(sm.tierGrid) ? sm.tierGrid : [];
     const smColLetters = ['B', 'C', 'D', 'E', 'F', 'G'];
     for (let tIdx = 0; tIdx < 6; tIdx++) {
@@ -634,6 +643,31 @@ window.SGXlsxExport = (function () {
     setCellValue(docRm, mapRm, 'B14', Number(rm.dischargeCoeff) || 0.6);
     setCellValue(docRm, mapRm, 'B15', rm.useOverrideHeatKW ? 'Yes' : 'No');
     setCellValue(docRm, mapRm, 'B16', Number(rm.overrideHeatKW) || 6.0);
+    // Patch Section C: Additional Switchroom Equipment (Distribution Fuseboards & Transformers, rows 33..38)
+    const auxEq = Array.isArray(rm.auxEquipment) ? rm.auxEquipment : [];
+    for (let i = 0; i < 6; i++) {
+      const rr = 33 + i;
+      const it = auxEq[i];
+      if (!it) {
+        setCellValue(docRm, mapRm, `A${rr}`, '');
+        setCellValue(docRm, mapRm, `B${rr}`, 'Dist Board');
+        setCellValue(docRm, mapRm, `C${rr}`, 0);
+        setCellValue(docRm, mapRm, `D${rr}`, 0);
+        setCellValue(docRm, mapRm, `E${rr}`, 0);
+      } else if (it.type === 'transformer') {
+        setCellValue(docRm, mapRm, `A${rr}`, it.name || 'Transformer');
+        setCellValue(docRm, mapRm, `B${rr}`, 'Transformer');
+        setCellValue(docRm, mapRm, `C${rr}`, Number(it.qty) || 0);
+        setCellValue(docRm, mapRm, `D${rr}`, (Number(it.kva) || 0) * ((Number(it.loadPct != null ? it.loadPct : 100)) / 100));
+        setCellValue(docRm, mapRm, `E${rr}`, Math.max(0, 100 - (Number(it.efficiencyPct != null ? it.efficiencyPct : 96))));
+      } else {
+        setCellValue(docRm, mapRm, `A${rr}`, it.name || 'Distribution Fuseboard');
+        setCellValue(docRm, mapRm, `B${rr}`, 'Dist Board');
+        setCellValue(docRm, mapRm, `C${rr}`, Number(it.qty) || 0);
+        setCellValue(docRm, mapRm, `D${rr}`, (Number(it.ways) || 0) * (Number(it.polesPerWay) || 3));
+        setCellValue(docRm, mapRm, `E${rr}`, Number(it.wPerFuse) || 0);
+      }
+    }
 
     // Save patched XML sheets back into ZIP entries
     saveSheetDoc('xl/worksheets/sheet1.xml', docSmp);

@@ -1,5 +1,5 @@
 {
-  "version": "3.5.0",
-  "released": "2026-11-27",
-  "notes": "1P / 2P (Double Pole) / 3P automatic pole & fuse-count power-loss scaling across Web App and Excel, plus full responsive mobile UI with collapsible menu, slide-over Inspector drawer, and touch pinch-to-zoom."
+  "version": "3.7.0",
+  "released": "2026-11-30",
+  "notes": "Added formal Engineering Calculation Note (Section 6.1 / 6.2 / 6.3 / Appendix A) with live worked equations, Microsoft Word (.doc) export, and Print/PDF preview."
 }

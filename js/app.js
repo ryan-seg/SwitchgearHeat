@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.5.0';
+  const APP_VERSION = '3.7.0';
 
   function loadInitialProject() {
     try {
@@ -2339,20 +2339,32 @@
   // --- TAB 6: Configurable Report & Output Builder ---
   function triggerConfiguredPrint(evalRes, allScenarios) {
     const rcfg = window.SGState.ensureReportConfig(project);
+    const isCalcNote = rcfg.outputFormat === 'calc_note' || project.appMode === 'simple';
     let pageStyle = document.getElementById('dynamic-print-page-style');
     if (!pageStyle) {
       pageStyle = document.createElement('style');
       pageStyle.id = 'dynamic-print-page-style';
       document.head.appendChild(pageStyle);
     }
-    pageStyle.textContent = `@media print { @page { size: A4 ${rcfg.orientation || 'landscape'}; margin: 10mm 12mm; } }`;
+    const orient = isCalcNote ? 'portrait' : (rcfg.orientation || 'landscape');
+    pageStyle.textContent = `@media print { @page { size: A4 ${orient}; margin: 12mm 14mm; } }`;
 
-    document.getElementById('print-report').innerHTML = window.SGReport.buildPrintReportHTML(
-      project,
-      evalRes,
-      allScenarios,
-      'print-'
-    );
+    if (isCalcNote) {
+      const simRes = project.appMode === 'simple' ? window.SGPhysics.evaluateSimpleMode(project) : null;
+      document.getElementById('print-report').innerHTML = window.SGReport.buildEngineeringCalcNoteHTML(
+        project,
+        evalRes,
+        allScenarios,
+        simRes
+      );
+    } else {
+      document.getElementById('print-report').innerHTML = window.SGReport.buildPrintReportHTML(
+        project,
+        evalRes,
+        allScenarios,
+        'print-'
+      );
+    }
     requestAnimationFrame(() => {
       requestAnimationFrame(() => window.print());
     });
@@ -2385,7 +2397,10 @@
 
     let previewHtml = '';
     let rawTextOut = '';
-    if (rcfg.outputFormat === 'formatted') {
+    if (rcfg.outputFormat === 'calc_note') {
+      const noteInner = window.SGReport.buildEngineeringCalcNoteHTML(project, evalRes, allScenarios, null);
+      previewHtml = `<div class="report-paper portrait-preview">${noteInner}</div>`;
+    } else if (rcfg.outputFormat === 'formatted') {
       const reportInner = window.SGReport.buildPrintReportHTML(project, evalRes, allScenarios, 'prev-');
       previewHtml = `<div class="report-paper ${rcfg.orientation === 'portrait' ? 'portrait-preview' : ''}">${reportInner}</div>`;
     } else {
@@ -2413,6 +2428,7 @@
               <label>Preview Format</label>
               <select id="rep-format">
                 <option value="formatted" ${rcfg.outputFormat === 'formatted' ? 'selected' : ''}>Formatted / PDF</option>
+                <option value="calc_note" ${rcfg.outputFormat === 'calc_note' ? 'selected' : ''}>Calc Note (Sec 6.1 / 6.2 / App A)</option>
                 <option value="text" ${rcfg.outputFormat === 'text' ? 'selected' : ''}>Plain Text / Email</option>
                 <option value="markdown" ${rcfg.outputFormat === 'markdown' ? 'selected' : ''}>Markdown (.md)</option>
               </select>
@@ -2503,6 +2519,7 @@
         <div class="canvas-toolbar">
           <div class="toolbar-group">
             <button id="rep-btn-print" class="btn btn-sm btn-primary">🖨 Print / Save PDF</button>
+            <button id="rep-btn-dl-word" class="btn btn-sm btn-primary" title="Download formatted Engineering Calculation Note (.doc for Microsoft Word) matching Section 6.1 / 6.2 / Appendix A">📝 Download Word (.doc)</button>
             <button id="rep-btn-dl-xlsx" class="btn btn-sm btn-primary">📊 Download Excel (.xlsx)</button>
             <button id="rep-btn-copy" class="btn btn-sm btn-secondary">📋 Copy ${rcfg.outputFormat === 'markdown' ? 'Markdown' : 'Text Summary'}</button>
             <button id="rep-btn-dl-html" class="btn btn-sm btn-secondary">⬇ Download HTML</button>
@@ -2554,6 +2571,13 @@
 
     // Bind Export / Print / Copy Actions
     document.getElementById('rep-btn-print').addEventListener('click', () => triggerConfiguredPrint(evalRes, allScenarios));
+    document.getElementById('rep-btn-dl-word').addEventListener('click', () => {
+      const btn = document.getElementById('rep-btn-dl-word');
+      window.SGReport.exportWordCalcNote(project, evalRes, allScenarios, null);
+      const orig = btn.textContent;
+      btn.textContent = '✓ Word Downloaded!';
+      setTimeout(() => (btn.textContent = orig), 1800);
+    });
     document.getElementById('rep-btn-dl-xlsx').addEventListener('click', () => triggerExcelWorkbookExport(document.getElementById('rep-btn-dl-xlsx')));
     document.getElementById('rep-btn-copy').addEventListener('click', () => {
       const btn = document.getElementById('rep-btn-copy');
@@ -2669,6 +2693,50 @@
             <div class="p-note">Free area each (inlet &amp; exhaust) · Current: ${rv.louverAreaM2.toFixed(2)} m²</div>
           </div>
         </div>
+
+        <div style="margin-top:14px;padding-top:10px;border-top:1px dashed var(--border);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+            <div class="insp-section-title" style="margin:0;">Additional Switchroom Equipment — Distribution Fuseboards &amp; Transformers (+${(rv.auxEquipKW || 0).toFixed(3)} kW)</div>
+            <div class="action-row">
+              <button class="btn btn-sm btn-secondary" data-add-aux="${prefix}:db63">+ 63A 8-Way TP&amp;N (132W)</button>
+              <button class="btn btn-sm btn-secondary" data-add-aux="${prefix}:db32tp">+ 32A 4-Way TP&amp;N (58W)</button>
+              <button class="btn btn-sm btn-secondary" data-add-aux="${prefix}:db32dp">+ 32A 6-Way DP (58W)</button>
+              <button class="btn btn-sm btn-secondary" data-add-aux="${prefix}:tx">+ Transformer (96% Eff)</button>
+            </div>
+          </div>
+          ${
+            rv.auxEquipItems && rv.auxEquipItems.length > 0
+              ? `<table class="data-table" style="font-size:11px;">
+                  <thead>
+                    <tr><th>Equipment Description</th><th class="num" style="width:62px;">Qty</th><th style="width:170px;">Rating / Ways</th><th style="width:130px;">Loss Basis</th><th class="num" style="width:86px;">Heat (W)</th><th style="width:32px;"></th></tr>
+                  </thead>
+                  <tbody>
+                    ${rv.auxEquipItems
+                      .map((it, idx) =>
+                        it.type === 'transformer'
+                          ? `<tr>
+                              <td><input type="text" data-aux-f="${prefix}:${idx}:name" value="${esc(it.name)}" style="width:100%;" /></td>
+                              <td class="num"><input type="number" data-aux-f="${prefix}:${idx}:qty" value="${it.qty}" min="0" step="1" style="width:52px;" /></td>
+                              <td><input type="number" data-aux-f="${prefix}:${idx}:kva" value="${it.kva}" min="1" step="10" style="width:76px;" /> kVA @ <input type="number" data-aux-f="${prefix}:${idx}:loadPct" value="${it.loadPct}" min="0" max="125" step="5" style="width:52px;" />%</td>
+                              <td>Eff <input type="number" data-aux-f="${prefix}:${idx}:efficiencyPct" value="${it.efficiencyPct}" min="80" max="99.5" step="0.5" style="width:60px;" />% (${(100 - it.efficiencyPct).toFixed(1)}%)</td>
+                              <td class="num"><strong>${it.totalW.toFixed(0)} W</strong></td>
+                              <td><button class="btn btn-sm btn-danger" style="padding:2px 6px;" data-aux-del="${prefix}:${idx}">×</button></td>
+                            </tr>`
+                          : `<tr>
+                              <td><input type="text" data-aux-f="${prefix}:${idx}:name" value="${esc(it.name)}" style="width:100%;" /></td>
+                              <td class="num"><input type="number" data-aux-f="${prefix}:${idx}:qty" value="${it.qty}" min="0" step="1" style="width:52px;" /></td>
+                              <td><input type="number" data-aux-f="${prefix}:${idx}:ways" value="${it.ways}" min="1" step="1" style="width:54px;" /> ways × <select data-aux-f="${prefix}:${idx}:polesPerWay" style="width:68px;"><option value="3" ${it.polesPerWay === 3 ? 'selected' : ''}>TP&amp;N (3)</option><option value="2" ${it.polesPerWay === 2 ? 'selected' : ''}>DP (2)</option><option value="1" ${it.polesPerWay === 1 ? 'selected' : ''}>SP (1)</option></select></td>
+                              <td><input type="number" data-aux-f="${prefix}:${idx}:wPerFuse" value="${it.wPerFuse}" min="0" step="0.1" style="width:60px;" /> W/fuse</td>
+                              <td class="num"><strong>${it.totalW.toFixed(1)} W</strong></td>
+                              <td><button class="btn btn-sm btn-danger" style="padding:2px 6px;" data-aux-del="${prefix}:${idx}">×</button></td>
+                            </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>`
+              : `<div class="field-hint">Optional: add Distribution Fuseboards (e.g. 63A 8-Way TP&amp;N, 32A 6-Way DP) or Transformers (96% eff / 4% loss) located in the same switchroom to include them automatically in the room cooling load.</div>`
+          }
+        </div>
       </div>
     `;
   }
@@ -2694,6 +2762,43 @@
     const btn = document.getElementById(`${prefix}-room-analyse`);
     if (btn) btn.addEventListener('click', openRoomExplain);
     container.querySelectorAll('[data-room-explain]').forEach((box) => box.addEventListener('click', openRoomExplain));
+
+    // Additional Switchroom Equipment (Distribution Fuseboards & Transformers)
+    if (!Array.isArray(rm.auxEquipment)) rm.auxEquipment = [];
+    container.querySelectorAll(`[data-add-aux^="${prefix}:"]`).forEach((b) => {
+      b.addEventListener('click', () => {
+        const kind = b.dataset.addAux.split(':')[1];
+        pushUndo();
+        if (kind === 'db63') {
+          rm.auxEquipment.push({ type: 'dist_board', name: '63A 8-Way TP&N Distribution Fuseboard', qty: 1, ways: 8, polesPerWay: 3, wPerFuse: 5.5, loadFactor: 1.0 });
+        } else if (kind === 'db32tp') {
+          rm.auxEquipment.push({ type: 'dist_board', name: '32A 4-Way TP&N Distribution Fuseboard', qty: 1, ways: 4, polesPerWay: 3, wPerFuse: 4.8, loadFactor: 1.0 });
+        } else if (kind === 'db32dp') {
+          rm.auxEquipment.push({ type: 'dist_board', name: '32A 6-Way DP Distribution Fuseboard', qty: 1, ways: 6, polesPerWay: 2, wPerFuse: 4.8, loadFactor: 1.0 });
+        } else if (kind === 'tx') {
+          rm.auxEquipment.push({ type: 'transformer', name: 'Switchroom Transformer (96% eff / 4% loss)', qty: 1, kva: 100, loadPct: 80, efficiencyPct: 96 });
+        }
+        renderAll();
+      });
+    });
+    container.querySelectorAll(`[data-aux-f^="${prefix}:"]`).forEach((el) => {
+      el.addEventListener('change', () => {
+        const [, idxStr, field] = el.dataset.auxF.split(':');
+        const item = rm.auxEquipment[Number(idxStr)];
+        if (!item) return;
+        pushUndo();
+        item[field] = field === 'name' ? el.value : Number(el.value) || 0;
+        renderAll();
+      });
+    });
+    container.querySelectorAll(`[data-aux-del^="${prefix}:"]`).forEach((b) => {
+      b.addEventListener('click', () => {
+        const idx = Number(b.dataset.auxDel.split(':')[1]);
+        pushUndo();
+        rm.auxEquipment.splice(idx, 1);
+        renderAll();
+      });
+    });
   }
 
   // --- TAB 6 (Detailed Mode): Switchroom Cooling & Airflow ---
@@ -2780,6 +2885,20 @@
                 <button class="btn btn-sm ${!isTierGrid ? 'btn-primary' : 'btn-secondary'}" data-sm-style="counts">Quick Counts</button>
               </div>
             </h3>
+            ${
+              isTierGrid
+                ? `<div class="notice-box" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 10px;margin-bottom:10px;font-size:11.5px;">
+                    <div>
+                      <strong>Calculation Basis:</strong>
+                      <span style="color:var(--text-2);margin-left:4px;">IEC Tapered: <strong>${(sim.iecActiveKW != null ? sim.iecActiveKW : act.totalKW).toFixed(2)} kW</strong> · Conservative Screening (90°C · 1% DOL · 6% VSD · 100% Fuse W): <strong>${(sim.consActiveKW != null ? sim.consActiveKW : act.totalKW).toFixed(2)} kW</strong></span>
+                    </div>
+                    <div class="action-row">
+                      <button class="btn btn-sm ${sm.calcBasis !== 'conservative' ? 'btn-primary' : 'btn-secondary'}" data-sm-basis="iec" title="Tapered HBB/VBB + IEC TR 60890 part-load scaling">IEC Realistic</button>
+                      <button class="btn btn-sm ${sm.calcBasis === 'conservative' ? 'btn-primary' : 'btn-secondary'}" data-sm-basis="conservative" title="Conservative screening: 90°C busbar, 1% DOL kW, 6% VSD kW, 100% rated fuse watts">Conservative 90°C</button>
+                    </div>
+                  </div>`
+                : ''
+            }
             <div class="form-grid-3">
               <div class="field" style="grid-column: span 2;">
                 ${lbl('Main Busbar Rating & Construction', 'bb.preset')}
@@ -3050,6 +3169,14 @@
       btn.addEventListener('click', () => {
         pushUndo();
         sm.inputStyle = btn.dataset.smStyle;
+        renderAll();
+      });
+    });
+
+    ws.querySelectorAll('[data-sm-basis]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        pushUndo();
+        sm.calcBasis = btn.dataset.smBasis;
         renderAll();
       });
     });
@@ -3361,6 +3488,19 @@
 
     const btnXlsx = document.getElementById('btn-export-xlsx');
     if (btnXlsx) btnXlsx.addEventListener('click', () => triggerExcelWorkbookExport(btnXlsx));
+
+    const btnWord = document.getElementById('btn-export-word');
+    if (btnWord) {
+      btnWord.addEventListener('click', () => {
+        const allScenarios = window.SGPhysics.evaluateAllScenarios(project);
+        const activeSc = allScenarios.find((s) => s.id === project.activeScenario) || allScenarios[0];
+        const simRes = project.appMode === 'simple' ? window.SGPhysics.evaluateSimpleMode(project) : null;
+        window.SGReport.exportWordCalcNote(project, activeSc.result, allScenarios, simRes);
+        const orig = btnWord.textContent;
+        btnWord.textContent = '✓ Word Downloaded!';
+        setTimeout(() => (btnWord.textContent = orig), 2000);
+      });
+    }
 
     document.getElementById('btn-export-csv').addEventListener('click', () => {
       const allScenarios = window.SGPhysics.evaluateAllScenarios(project);

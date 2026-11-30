@@ -613,6 +613,7 @@ window.SGState = (function () {
   function createDefaultSimpleMode() {
     return {
       inputStyle: 'tier_grid', // 'tier_grid' | 'counts'
+      calcBasis: 'iec', // 'iec' (tapered + part-load) | 'conservative' (90C busbar, 1% DOL, 6% VSD, 100% fuse W)
       tierRows: 6,
       previewDiagram: 'sld', // 'sld' | 'ga'
       tierGrid: createDefaultSimpleTierGrid(),
@@ -648,6 +649,7 @@ window.SGState = (function () {
       dischargeCoeff: 0.6,
       useOverrideHeatKW: false,
       overrideHeatKW: 6.0,
+      auxEquipment: [], // Distribution Fuseboards (TP&N / DP) & Transformers in the same switchroom
     };
   }
 
@@ -658,6 +660,7 @@ window.SGState = (function () {
       project.simpleMode.tierGrid = createDefaultSimpleTierGrid();
     }
     project.room = Object.assign(createDefaultRoomConfig(), project.room || {});
+    if (!Array.isArray(project.room.auxEquipment)) project.room.auxEquipment = [];
     ensureReportConfig(project);
     return project;
   }

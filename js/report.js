@@ -899,13 +899,413 @@ window.SGReport = (function () {
     downloadBlob(source, filename, 'image/svg+xml;charset=utf-8');
   }
 
+  /**
+   * Build Formal Engineering Calculation Note (Section 6.1 / 6.2 / 6.3 / Appendix A)
+   * Mirrors the user's narrative + worked-equation Word report format and updates dynamically
+   * from either Detailed Mode or Simple Mode (IEC Realistic or Conservative 90°C Screening).
+   */
+  function buildEngineeringCalcNoteHTML(project, evalRes, allScenarios, simpleResult) {
+    const isSimple = project.appMode === 'simple' && simpleResult;
+    const sm = project.simpleMode || {};
+    const isCons = isSimple && sm.calcBasis === 'conservative';
+    const actSim = isSimple ? simpleResult.active : null;
+    const activeProject = isSimple && simpleResult.tempProject ? simpleResult.tempProject : project;
+    const activeEval = isSimple && simpleResult.tempEval ? simpleResult.tempEval : evalRes;
+    const bb = activeProject.mainBusbar || project.mainBusbar;
+    const hr = activeEval ? activeEval.hbbRes : evalRes.hbbRes;
+    const t = activeEval ? activeEval.totals : evalRes.totals;
+    const marginPct = Number(project.config.hvacSafetyMarginPct || 0);
+    const marginMult = 1 + marginPct / 100;
+    const scenLabel = scenarioLabelOf(project.activeScenario || evalRes.scenario, allScenarios);
+
+    // Busbar physics for narrative (Conservative 90°C vs IEC configured temp)
+    const busTempC = isCons ? 90 : (hr ? hr.tempC : bb.operatingTempC);
+    const busMat = hr && hr.material ? hr.material : (window.SGPhysics.MATERIALS[bb.material] || window.SGPhysics.MATERIALS.cu_100);
+    const alpha20 = Number(busMat.alpha20 != null ? busMat.alpha20 : 0.00393);
+    const rho20_ohmMm2 = Number(busMat.rho20 != null ? busMat.rho20 : 0.017241);
+    const rhoT_ohmMm2 = rho20_ohmMm2 * (1 + alpha20 * (busTempC - 20));
+    const rhoT = rhoT_ohmMm2 * 1e-6; // Ohm*m
+    const areaMm2 = hr ? hr.areaMm2 : bb.barsPerPhase * bb.widthMm * bb.thicknessMm;
+    const rDcT_uOhm = isCons ? (rhoT_ohmMm2 / areaMm2) * 1e6 : (hr ? hr.rDcT_uOhmPerM : (rhoT_ohmMm2 / areaMm2) * 1e6);
+    const kAcUsed = isCons ? Number(sm.manualSFactor || 1.2) : (hr ? hr.kAcUsed : 1.2);
+    const rAcT_uOhm = isCons ? rDcT_uOhm * kAcUsed : (hr ? hr.rAcT_uOhmPerM : rDcT_uOhm * kAcUsed);
+
+    // Busbar losses breakdown
+    let hbbLossW = 0;
+    let vbbLossW = 0;
+    let jointsLossW = 0;
+    let totalBusbarW = 0;
+    let busbarMathBlock = '';
+
+    if (isCons && actSim) {
+      const iDesign = actSim.totalBoardA || 0;
+      const wPerMPhase = iDesign * iDesign * (rAcT_uOhm * 1e-6);
+      const wPerM3Ph = wPerMPhase * 3;
+      const colCount = (sm.inputStyle === 'grid' && sm.tierGrid ? sm.tierGrid.length : sm.columnCount) || 5;
+      const colW = Number(project.config.defaultColumnWidthMm || 800) / 1000;
+      const hbbLenM = Math.max(1.2, colCount * colW);
+      const vbbCols = Math.max(1, colCount - 1);
+      const vbbLenEachM = 1.8;
+      hbbLossW = wPerM3Ph * hbbLenM;
+      vbbLossW = wPerM3Ph * vbbCols * vbbLenEachM;
+      totalBusbarW = actSim.busbarW;
+      busbarMathBlock = `
+        <p>The heat dissipation is evaluated in <strong>Conservative Screening Mode (90&nbsp;°C)</strong> based on the diversified board load of <strong>${iDesign.toFixed(1)}&nbsp;A</strong> (RDF&nbsp;${(Number(sm.rdf || 0.9) * 100).toFixed(0)}%).</p>
+        <div class="cn-eq">
+          <div><em>Heat Loss = I²R</em></div>
+          <div><em>P<sub>loss</sub> [Busbar] = ${iDesign.toFixed(1)}² × ${rAcT_uOhm.toFixed(2)}&nbsp;µΩ/m = ${wPerMPhase.toFixed(1)}&nbsp;W/m per phase</em></div>
+          <div><em>3 Phases = ${wPerM3Ph.toFixed(1)}&nbsp;W/m</em></div>
+          <div style="margin-top:6px;"><em>Horizontal = ${wPerM3Ph.toFixed(1)}&nbsp;W/m × ${hbbLenM.toFixed(2)}&nbsp;m = ${hbbLossW.toFixed(1)}&nbsp;W</em></div>
+          <div><em>Vertical = ${wPerM3Ph.toFixed(1)}&nbsp;W/m × ${vbbCols} (# of feeder tiers) × ${vbbLenEachM.toFixed(1)}&nbsp;m = ${vbbLossW.toFixed(1)}&nbsp;W</em></div>
+          <div><strong><em>Total Busbar ≈ ${(totalBusbarW / 1000).toFixed(3)}&nbsp;kW (${totalBusbarW.toFixed(0)}&nbsp;W)</em></strong></div>
+        </div>
+      `;
+    } else {
+      hbbLossW = t.totalHbbLossW;
+      vbbLossW = t.totalVbbLossW;
+      jointsLossW = t.totalTakeoffAndJointW;
+      totalBusbarW = t.totalBusbarW;
+      const hbbSegSummary = (activeEval.hbbSegments || [])
+        .filter((s) => s.currentA > 0.1)
+        .map((s) => `${esc(s.fromColName)}→${esc(s.toColName)}: ${s.currentA.toFixed(0)}A × ${s.lengthM.toFixed(2)}m = ${s.lossW.toFixed(1)}W`)
+        .join(' &nbsp;|&nbsp; ');
+      busbarMathBlock = `
+        <p>The busbar heat dissipation is calculated using <strong>IEC 60439 / 61439 tapered segment currents</strong> across each horizontal bay span and vertical dropper section (Board Total Incomer Load: <strong>${t.totalIncomerCurrentA.toFixed(1)}&nbsp;A</strong>, Peak HBB: <strong>${t.maxHbbCurrentA.toFixed(1)}&nbsp;A</strong> / <strong>${t.maxHbbWPerM.toFixed(1)}&nbsp;W/m</strong>).</p>
+        <div class="cn-eq">
+          <div><em>Heat Loss = ∑ (3 × I<sub>seg</sub>² × R<sub>ac</sub> × L<sub>seg</sub>)</em></div>
+          <div><em>Horizontal Busbar (${t.totalHbbLenM.toFixed(2)}&nbsp;m total) = ${hbbLossW.toFixed(1)}&nbsp;W</em></div>
+          <div><em>Vertical Droppers (${t.totalVbbLenM.toFixed(2)}&nbsp;m total) = ${vbbLossW.toFixed(1)}&nbsp;W</em></div>
+          <div><em>Take-off Tails, Risers &amp; Bolted Joints = ${jointsLossW.toFixed(1)}&nbsp;W</em></div>
+          <div><strong><em>Total Busbars &amp; Links = ${(totalBusbarW / 1000).toFixed(3)}&nbsp;kW (${totalBusbarW.toFixed(1)}&nbsp;W)</em></strong></div>
+        </div>
+        ${hbbSegSummary ? `<p class="cn-note"><strong>Active HBB Span Breakdown:</strong> ${hbbSegSummary}</p>` : ''}
+      `;
+    }
+
+    // Group active components cleanly for Section 6.1 Components list & Equation
+    const activeRows = (activeEval.deviceRows || []).filter((r) => r.isActive && r.role !== 'spacer');
+    const incomerGroups = [];
+    const outgoingGroups = [];
+    const starterGroups = [];
+    const appendixMap = new Map();
+
+    function addAppendixEntry(key, itemDesc, powerStr, modelStr) {
+      if (!appendixMap.has(key)) {
+        appendixMap.set(key, { itemDesc, powerStr, modelStr });
+      }
+    }
+
+    // Group rows by (role bucket, templateId, poleCount, unitW)
+    const devLib = activeProject.deviceLibrary || project.deviceLibrary || window.SGCatalog.DEFAULT_DEVICE_LIBRARY || [];
+    function findTemplate(tplId) {
+      return devLib.find((x) => x.id === tplId) || null;
+    }
+
+    function isVsdRow(r) {
+      const c = String(r.category || '').toLowerCase();
+      const d = String(r.description || '').toLowerCase();
+      return c.includes('vsd') || c.includes('drive') || d.includes('vsd');
+    }
+    function isStarterRow(r) {
+      const c = String(r.category || '').toLowerCase();
+      const d = String(r.description || '').toLowerCase();
+      return isVsdRow(r) || c.includes('starter') || c.includes('motor') || d.includes('dol') || d.includes('soft starter') || d.includes('star-delta');
+    }
+
+    function groupDeviceRows(rows, bucket) {
+      const map = new Map();
+      rows.forEach((r) => {
+        const tpl = findTemplate(r.templateId);
+        const poles = r.poleCount || (r.phaseType === '1P' ? 1 : r.phaseType === '2P' ? 2 : 3);
+        const phaseLbl = poles === 1 ? '1P' : poles === 2 ? '2P' : '3P';
+        let unitW = r.deviceLossW;
+        let calcNote = '';
+
+        if (isCons) {
+          if (isVsdRow(r)) {
+            const kw = Number(r.motorKW || (tpl && tpl.defaultMotorKW) || 15);
+            unitW = kw * 1000 * 0.06;
+            calcNote = `6% of ${kw} kW VSD = ${unitW.toFixed(0)} W`;
+          } else if (isStarterRow(r)) {
+            const kw = Number(r.motorKW || (tpl && tpl.defaultMotorKW) || 15);
+            unitW = kw * 1000 * 0.01;
+            calcNote = `1% of ${kw} kW motor = ${unitW.toFixed(0)} W`;
+          } else {
+            const nativeP = (tpl && tpl.phaseType === '1P') ? 1 : (tpl && tpl.phaseType === '2P') ? 2 : 3;
+            const pScale = poles / nativeP;
+            unitW = Number(r.ratedLossW || 0) * pScale;
+            calcNote = `100% rated (${phaseLbl}) = ${unitW.toFixed(1)} W`;
+          }
+        } else {
+          calcNote = `at I_op = ${r.iOp.toFixed(1)} A (${phaseLbl}) = ${unitW.toFixed(1)} W`;
+        }
+
+        const modelName = (tpl && tpl.name) ? tpl.name : r.description;
+        const mfr = (tpl && tpl.manufacturer) ? tpl.manufacturer : 'Manufacturer Data';
+        const ref = (tpl && tpl.sourceRef) ? tpl.sourceRef : 'IEC TR 60890';
+
+        // Populate Appendix A entry
+        if (isVsdRow(r)) {
+          addAppendixEntry(`vsd_${r.templateId}`, `Variable Speed Drive (${r.ratedCurrentA}A / ${r.motorKW || (tpl && tpl.defaultMotorKW) || ''}kW)`, isCons ? '6% of running power' : `${r.ratedLossW.toFixed(0)} W rated (IEC / IGBT)`, `${modelName} (${mfr})`);
+        } else if (isStarterRow(r)) {
+          addAppendixEntry(`st_${r.templateId}`, `Motor Starter — ${r.description}`, isCons ? '1% of kW Rating' : `${r.ratedLossW.toFixed(1)} W rated`, `${modelName} (${mfr})`);
+        } else {
+          const nativeP = (tpl && tpl.phaseType === '1P') ? 1 : (tpl && tpl.phaseType === '2P') ? 2 : 3;
+          const perPhW = r.ratedLossW / nativeP;
+          addAppendixEntry(
+            `dev_${r.templateId}`,
+            `${r.ratedCurrentA}A ${String(r.category || '').toLowerCase().includes('hrc') ? 'HRC Fuse / Switch' : String(r.category || 'Device')}`,
+            nativeP === 3
+              ? `${perPhW.toFixed(1)} W per phase = ${r.ratedLossW.toFixed(1)} W (3P)`
+              : `${r.ratedLossW.toFixed(1)} W (${nativeP}P)`,
+            `${modelName} (${mfr} · ${ref})`
+          );
+        }
+
+        const key = `${r.templateId || r.description}|${phaseLbl}|${unitW.toFixed(1)}|${r.motorKW || 0}`;
+        if (!map.has(key)) {
+          map.set(key, {
+            label: `${r.ratedCurrentA}A ${r.description} (${phaseLbl})`,
+            shortLabel: isVsdRow(r) ? `VSD ${r.motorKW || (tpl && tpl.defaultMotorKW) || ''}kW` : isStarterRow(r) ? `DOL ${r.motorKW || (tpl && tpl.defaultMotorKW) || ''}kW` : `${r.ratedCurrentA}A ${r.category} (${phaseLbl})`,
+            qty: 0,
+            unitW,
+            totalW: 0,
+            calcNote,
+          });
+        }
+        const g = map.get(key);
+        g.qty += 1;
+        g.totalW += unitW;
+      });
+      return Array.from(map.values());
+    }
+
+    const incRows = activeRows.filter((r) => r.role === 'incomer' || r.role === 'coupler' || r.role === 'interconnector');
+    const stRows = activeRows.filter((r) => r.role !== 'incomer' && r.role !== 'coupler' && r.role !== 'interconnector' && isStarterRow(r));
+    const outRows = activeRows.filter((r) => r.role !== 'incomer' && r.role !== 'coupler' && r.role !== 'interconnector' && !isStarterRow(r));
+
+    incomerGroups.push(...groupDeviceRows(incRows, 'inc'));
+    outgoingGroups.push(...groupDeviceRows(outRows, 'out'));
+    starterGroups.push(...groupDeviceRows(stRows, 'st'));
+
+    const allCompGroups = [...incomerGroups, ...outgoingGroups, ...starterGroups];
+    const compTerms = allCompGroups.map((g) => `(${g.unitW.toFixed(1)}W × ${g.qty})`);
+    const auxPanelW = isSimple ? (actSim.auxW || 0) : t.totalAuxW;
+    if (auxPanelW > 0.1) compTerms.push(`(${auxPanelW.toFixed(0)}W Aux)`);
+
+    const totalCompW = isSimple ? (actSim.devicesW + auxPanelW) : (t.totalDevicesW + t.totalInterconnectorCableW + t.totalAuxW);
+    const swgBaseKW = isSimple ? actSim.totalKW : t.grandTotalKW;
+    const swgDesignKW = swgBaseKW * marginMult;
+
+    // Section 6.2: Distribution Fuseboards & Switchroom Transformers
+    const rv = window.SGPhysics.calcRoomVentilation(project.room || {}, swgBaseKW, marginPct);
+    const auxItems = rv.auxEquipItems || [];
+    auxItems.forEach((it) => {
+      if (it.type === 'transformer') {
+        const effVal = Number(it.efficiencyPct != null ? it.efficiencyPct : (it.effPct != null ? it.effPct : 96));
+        addAppendixEntry('aux_tx', 'Switchroom Transformer', `Assume ${effVal.toFixed(1)}% efficiency, hence losses of ${(100 - effVal).toFixed(1)}%`, it.name);
+      } else {
+        addAppendixEntry(`aux_db_${it.wPerFuse}`, `Distribution Fuseboard Fuse Link`, `${Number(it.wPerFuse || 0).toFixed(1)} W per fuse link`, `${it.name} (Appendix A)`);
+      }
+    });
+
+    const sec62Html = auxItems.length
+      ? `
+        <p>The switchroom includes the following additional distribution fuseboards and/or transformers:</p>
+        <ul class="cn-list">
+          ${auxItems.map((it) => `<li>${it.qty} No. ${esc(it.name)}</li>`).join('')}
+        </ul>
+        ${auxItems
+          .map((it, idx) => {
+            if (it.type === 'transformer') {
+              const effVal = Number(it.efficiencyPct != null ? it.efficiencyPct : (it.effPct != null ? it.effPct : 96));
+              const lossPct = Math.max(0, 100 - effVal);
+              const loadKva = Number(it.kva || 0) * (Number(it.loadPct != null ? it.loadPct : 80) / 100);
+              return `
+                <h4>6.2.${idx + 1} &nbsp; ${esc(it.name)}</h4>
+                <p>Based on ${it.qty} × ${it.kva}&nbsp;kVA rated transformer operating at ${it.loadPct}% load (${loadKva.toFixed(1)}&nbsp;kVA) with ${effVal.toFixed(1)}% efficiency (${lossPct.toFixed(1)}% thermal loss [Appendix A]):</p>
+                <div class="cn-eq"><strong>${it.qty > 1 ? `${it.qty} × ` : ''}${loadKva.toFixed(1)}&nbsp;kVA × ${lossPct.toFixed(1)}% = ${it.totalW.toFixed(1)}&nbsp;W (${(it.totalW / 1000).toFixed(3)}&nbsp;kW)</strong></div>
+              `;
+            }
+            const totalFuses = Number(it.ways || 0) * Number(it.polesPerWay || 3);
+            const lf = Number(it.loadFactor || 1);
+            return `
+              <h4>6.2.${idx + 1} &nbsp; ${esc(it.name)}</h4>
+              <p>Using typical power dissipation values for fuses, the fuseboard has a total of ${it.ways} ways × ${it.polesPerWay} poles = <strong>${totalFuses} fuse links</strong> with typical losses of <strong>${Number(it.wPerFuse || 0).toFixed(1)}&nbsp;W/fuse</strong> [Appendix A]${lf < 0.999 ? ` and load factor ${(lf * 100).toFixed(0)}% (×${(lf * lf).toFixed(2)})` : ''}:</p>
+              <div class="cn-eq"><strong>${it.qty > 1 ? `${it.qty} × ` : ''}${totalFuses} × ${Number(it.wPerFuse || 0).toFixed(1)}&nbsp;W${lf < 0.999 ? ` × ${lf.toFixed(2)}²` : ''} = ${it.totalW.toFixed(1)}&nbsp;W</strong></div>
+            `;
+          })
+          .join('')}
+        <p style="margin-top:8px;"><strong>Total Additional Switchroom Equipment Heat Loss: ${(rv.auxEquipKW * 1000).toFixed(1)}&nbsp;W (${rv.auxEquipKW.toFixed(3)}&nbsp;kW)</strong></p>
+      `
+      : `<p class="cn-note">No additional Distribution Fuseboards or Transformers are currently added. You can add them under <em>Switchroom Cooling &amp; Airflow → Additional Switchroom Equipment</em> and they will automatically appear here as Sections 6.2.1, 6.2.2, etc.</p>`;
+
+    return `
+      <div class="calc-note-doc">
+        <div class="cn-doc-header">
+          <div>
+            <div class="cn-doc-kicker">ELECTRICAL HEAT DISSIPATION &amp; SWITCHROOM COOLING CALCULATION</div>
+            <h1 class="cn-doc-title">${esc(project.meta.projectName)}</h1>
+          </div>
+          <table class="cn-meta-table">
+            <tr><td><strong>Doc Ref:</strong></td><td>${esc(project.meta.projectNumber)}</td><td><strong>Rev:</strong></td><td>${esc(project.meta.revision)}</td></tr>
+            <tr><td><strong>Engineer:</strong></td><td>${esc(project.meta.engineer)}</td><td><strong>Date:</strong></td><td>${esc(project.meta.date)}</td></tr>
+            <tr><td><strong>Scenario:</strong></td><td colspan="3">${esc(scenLabel)} · ${isCons ? 'Simple Conservative Screening (90°C)' : isSimple ? 'Simple Mode (IEC Realistic Tapered)' : 'Detailed Mode (IEC 60439 / 61439)'}</td></tr>
+          </table>
+        </div>
+
+        <h2>6.1 &nbsp; ${esc(project.meta.projectName)}</h2>
+        <p>The switchboard heat dissipation is based upon the busbar construction, protective device/fuse selections, and motor loads defined in the Single Line Diagram (${project.config.voltageV}&nbsp;V, ${project.config.frequencyHz}&nbsp;Hz, ${project.config.poles}, Board RDF&nbsp;${(project.config.diversityFactorRDF * 100).toFixed(0)}%).</p>
+        <p>Heat dissipation from the switchboard has been estimated via the following fundamental Joule heating formula:</p>
+
+        <div class="cn-eq"><strong><em>P<sub>loss</sub> = I²R</em></strong></div>
+
+        <p>Where:</p>
+        <table class="cn-table cn-where-table">
+          <tbody>
+            <tr><td style="width:90px;"><em>P<sub>loss</sub></em></td><td>Power lost as heat in conductors and resistive contacts due to electrical resistance (W)</td></tr>
+            <tr><td><em>I</em></td><td>Electrical operating current flowing through the conductor or device (A)</td></tr>
+            <tr><td><em>R</em></td><td>Electrical AC resistance of the conductor(s) and/or interconnection(s) (Ω)</td></tr>
+          </tbody>
+        </table>
+
+        <p>Total thermal dissipation of the switchboard comprises:</p>
+        <ol class="cn-list">
+          <li><strong>Main busbar and copper links</strong> — calculated from conductor AC resistance and segment currents.</li>
+          <li><strong>Components</strong> — taken from manufacturer's datasheet dissipation values (<strong>Appendix A</strong>):
+            <ol type="a" class="cn-sublist">
+              <li>Incomer Fuse / Circuit Breaker</li>
+              <li>Outgoing Fuses / Feeders (scaled by 1P / 2P / 3P pole count)</li>
+              <li>Motor Starters &amp; Variable Speed Drives (VSDs)</li>
+            </ol>
+          </li>
+        </ol>
+
+        <h3>Busbar</h3>
+        <p>The main horizontal busbar is specified as a <strong>${bb.ratedCurrentA}A ${esc(busMat.name)}</strong> busbar with a construction of <strong>${bb.barsPerPhase} × ${bb.widthMm} × ${bb.thicknessMm}&nbsp;mm (${areaMm2}&nbsp;mm²) per phase</strong> (${esc(bb.certRef || 'IEC 61439')}). Resistance of the busbar is calculated at an operating temperature of <strong>${busTempC}&nbsp;°C</strong>:</p>
+
+        <div class="cn-eq">
+          <div><em>Resistance [dc] = Resistivity × (Length / Area)</em></div>
+          <div><em>Resistance [dc] = ${(rhoT * 1e8).toFixed(2)} × 10<sup>−8</sup> (@ ${busTempC}°C) × (1 / (${areaMm2} × 10<sup>−6</sup>))</em></div>
+          <div><strong><em>Resistance [dc] = ${rDcT_uOhm.toFixed(2)}&nbsp;µΩ/m</em></strong></div>
+        </div>
+
+        <p class="cn-note">Note: A combined skin and proximity factor of <strong>S = ${kAcUsed.toFixed(2)}</strong> (${((kAcUsed - 1) * 100).toFixed(0)}% additional AC losses) has been adopted to convert DC resistance to AC resistance at ${project.config.frequencyHz}&nbsp;Hz.</p>
+
+        <div class="cn-eq">
+          <div><strong><em>Resistance [ac] = ${kAcUsed.toFixed(2)} × ${rDcT_uOhm.toFixed(2)}&nbsp;µΩ/m = ${rAcT_uOhm.toFixed(2)}&nbsp;µΩ/m</em></strong></div>
+        </div>
+
+        ${busbarMathBlock}
+
+        <h3>Components — Refer to Appendix A for Typical Power Dissipation Values</h3>
+        <div class="cn-comp-block">
+          <div class="cn-comp-head">Incomer / Coupler</div>
+          ${incomerGroups.length ? incomerGroups.map((g) => `<div>${esc(g.label)} — <strong>${g.qty} No.</strong> (${esc(g.calcNote)})</div>`).join('') : '<div class="cn-note">None active in selected scenario.</div>'}
+
+          <div class="cn-comp-head">Outgoing Fuses &amp; Feeders</div>
+          ${outgoingGroups.length ? outgoingGroups.map((g) => `<div>${esc(g.label)} — <strong>${g.qty} No.</strong> (${esc(g.calcNote)})</div>`).join('') : '<div class="cn-note">None active in selected scenario.</div>'}
+
+          <div class="cn-comp-head">Motor Starters &amp; Variable Speed Drives</div>
+          ${starterGroups.length ? starterGroups.map((g) => `<div>${esc(g.label)} — <strong>${g.qty} No.</strong> (${esc(g.calcNote)})</div>`).join('') : '<div class="cn-note">None active in selected scenario.</div>'}
+        </div>
+
+        <h3>Calculation</h3>
+        <p>Switchboard Heat Loss = Busbars + (Incomer + Outgoing Devices + Motor Starters${auxPanelW > 0.1 ? ' + Auxiliaries' : ''}) × Margin / Future Capacity [${marginPct}%]:</p>
+        <div class="cn-eq cn-eq-final">
+          <div><em>P<sub>loss</sub> [Switchboard Base] = ${(totalBusbarW / 1000).toFixed(3)}&nbsp;kW + (${compTerms.length ? compTerms.join(' + ') : '0 W'}) = <strong>${swgBaseKW.toFixed(3)}&nbsp;kW</strong></em></div>
+          <div style="margin-top:4px;"><em>P<sub>loss</sub> [Switchboard Design (+${marginPct}% Margin)] = ${swgBaseKW.toFixed(3)}&nbsp;kW × ${marginMult.toFixed(2)} = <strong>${swgDesignKW.toFixed(3)}&nbsp;kW</strong></em></div>
+        </div>
+
+        <h2>6.2 &nbsp; Distribution Fuseboards &amp; Additional Switchroom Equipment</h2>
+        ${sec62Html}
+
+        <h2>6.3 &nbsp; Switchroom Cooling, Airflow &amp; Ventilation Assessment</h2>
+        <p>Combining the switchboard design heat load (<strong>${swgDesignKW.toFixed(3)}&nbsp;kW</strong>), additional distribution fuseboards &amp; transformers (<strong>${rv.auxEquipKW.toFixed(3)}&nbsp;kW</strong>), and other sensible room gains (<strong>${rv.otherHeatKW.toFixed(2)}&nbsp;kW</strong>) gives a total room cooling load of <strong>Q<sub>design</sub> = ${rv.designHeatKW.toFixed(3)}&nbsp;kW</strong> (${Math.round(rv.designHeatKW * 3412.14).toLocaleString()}&nbsp;BTU/hr).</p>
+        <div class="cn-eq">
+          <div><em>Room Volume = ${rv.L}&nbsp;m × ${rv.W}&nbsp;m × ${rv.H}&nbsp;m = ${rv.volumeM3.toFixed(1)}&nbsp;m³ &nbsp;·&nbsp; ΔT = ${rv.tMax}°C − ${rv.tAmb}°C = ${rv.deltaT.toFixed(1)}&nbsp;K</em></div>
+          <div><em>V̇<sub>req</sub> = Q<sub>design</sub> / (ρ · c<sub>p</sub> · ΔT) = ${rv.designHeatKW.toFixed(3)} / (${rv.rhoAir.toFixed(3)} × 1.005 × ${rv.deltaT.toFixed(1)}) = <strong>${rv.reqFlowLs.toFixed(0)}&nbsp;L/s (${rv.reqFlowM3h.toFixed(0)}&nbsp;m³/h · ${rv.ach.toFixed(2)}&nbsp;ACH)</strong></em></div>
+          <div><em>Natural Stack Capacity (CIBSE AM10, A<sub>louver</sub> = ${rv.louverAreaM2.toFixed(2)}&nbsp;m², H<sub>stack</sub> = ${rv.stackHeightM}&nbsp;m): <strong>${rv.natCapacityKW.toFixed(2)}&nbsp;kW</strong> (Est. Temp ${rv.estNatRoomTempC.toFixed(1)}°C)</em></div>
+        </div>
+        <p><strong>Ventilation Verdict:</strong> ${esc(rv.verdictTitle)} — ${esc(rv.verdictDetail)}</p>
+
+        <div class="cn-page-break"></div>
+        <h2>Appendices</h2>
+        <h3>Appendix A — Typical Power Dissipation (Watts) of Electrical Equipment</h3>
+        <table class="cn-table">
+          <thead>
+            <tr>
+              <th style="width:32%;">Item description</th>
+              <th style="width:34%;">Power dissipation (W)</th>
+              <th style="width:34%;">Based on model / Reference</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${Array.from(appendixMap.values())
+              .map(
+                (row) => `
+              <tr>
+                <td>${esc(row.itemDesc)}</td>
+                <td>${esc(row.powerStr)}</td>
+                <td>${esc(row.modelStr)}</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function exportWordCalcNote(project, evalRes, allScenarios, simpleResult) {
+    const bodyHtml = buildEngineeringCalcNoteHTML(project, evalRes, allScenarios, simpleResult);
+    const wordHtml = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40" lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>${esc(project.meta.projectName)} — Heat Dissipation Calculation</title>
+<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]-->
+<style>
+  @page { size: A4 portrait; margin: 20mm 18mm; }
+  body { font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 10.5pt; color: #111827; line-height: 1.45; }
+  h1.cn-doc-title { font-size: 15pt; margin: 2px 0 6px; color: #0f172a; }
+  .cn-doc-kicker { font-size: 8.5pt; font-weight: bold; color: #1d4ed8; letter-spacing: 0.5px; }
+  .cn-doc-header { border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 14px; }
+  h2 { font-size: 12.5pt; color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; margin: 16px 0 8px; }
+  h3 { font-size: 11pt; color: #1e293b; margin: 12px 0 5px; }
+  h4 { font-size: 10.5pt; color: #1e293b; margin: 10px 0 4px; }
+  p { margin: 5px 0; }
+  .cn-note { font-size: 9.5pt; color: #334155; }
+  .cn-eq { text-align: center; margin: 10px 14px; padding: 8px 12px; background: #f8fafc; border-left: 3px solid #1d4ed8; font-family: Cambria, Georgia, serif; font-size: 10.5pt; }
+  .cn-eq-final { border: 1px solid #94a3b8; border-left: 4px solid #0f172a; background: #f1f5f9; }
+  .cn-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 9.5pt; }
+  .cn-table th, .cn-table td { border: 1px solid #475569; padding: 5px 8px; text-align: left; vertical-align: top; }
+  .cn-table th { background: #e2e8f0; font-weight: bold; }
+  .cn-meta-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 9pt; }
+  .cn-meta-table td { border: 1px solid #cbd5e1; padding: 3px 6px; }
+  .cn-where-table { width: 85%; margin-left: 16px; }
+  .cn-list { margin: 4px 0 8px 22px; }
+  .cn-sublist { margin: 3px 0 3px 20px; }
+  .cn-comp-block { margin: 6px 0 10px 8px; font-size: 10pt; }
+  .cn-comp-head { font-weight: bold; text-decoration: underline; margin-top: 8px; margin-bottom: 2px; }
+  .cn-page-break { page-break-before: always; }
+</style>
+</head>
+<body>${bodyHtml}</body>
+</html>`;
+    const slug = (project.meta.projectNumber || 'switchgear').replace(/[^a-z0-9_-]/gi, '_');
+    downloadBlob('\ufeff' + wordHtml, `${slug}_Heat_Loss_Calc_Note.doc`, 'application/msword;charset=utf-8');
+  }
+
   return {
     exportCSV,
     exportJSON,
     exportSVG,
     exportStandaloneHTML,
     exportTextFile,
+    exportWordCalcNote,
     buildPrintReportHTML,
+    buildEngineeringCalcNoteHTML,
     buildTextOrMarkdownReport,
   };
 })();

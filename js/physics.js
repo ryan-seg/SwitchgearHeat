@@ -909,6 +909,29 @@ window.SGPhysics = (function () {
     }));
   }
 
+  function calcAuxEquipmentSummary(list) {
+    const items = (Array.isArray(list) ? list : []).map((it) => {
+      const qty = Math.max(0, Number(it.qty) || 0);
+      let unitW = 0;
+      if (it.type === 'transformer') {
+        const kva = Math.max(0, Number(it.kva) || 0);
+        const loadPct = Math.max(0, Number(it.loadPct != null ? it.loadPct : 100));
+        const effPct = Math.min(99.9, Math.max(50, Number(it.efficiencyPct != null ? it.efficiencyPct : 96)));
+        unitW = kva * 1000 * (loadPct / 100) * (1 - effPct / 100);
+      } else {
+        // Distribution Fuseboard (TP&N = 3 poles/way, DP = 2 poles/way, SP = 1 pole/way)
+        const ways = Math.max(1, Number(it.ways) || 1);
+        const polesPerWay = Math.max(1, Number(it.polesPerWay) || 3);
+        const wPerFuse = Math.max(0, Number(it.wPerFuse) || 0);
+        const lf = Math.max(0, Number(it.loadFactor != null ? it.loadFactor : 1.0));
+        unitW = ways * polesPerWay * wPerFuse * (lf * lf);
+      }
+      return Object.assign({}, it, { unitW, totalW: qty * unitW });
+    });
+    const totalW = items.reduce((s, x) => s + x.totalW, 0);
+    return { items, totalW, totalKW: totalW / 1000 };
+  }
+
   /**
    * Switchroom Cooling, Airflow, Air Change Rate (ACH) & Natural vs Mechanical Ventilation Engine
    * Basis: Sensible heat balance Q = V_dot * rho * cp * dT and CIBSE Guide A / AM10 stack buoyancy.
@@ -925,10 +948,12 @@ window.SGPhysics = (function () {
     const deltaT = tMax - tAmb;
 
     const otherHeatKW = Math.max(0, Number(room.otherRoomHeatKW) || 0);
+    const auxSummary = calcAuxEquipmentSummary(room.auxEquipment);
+    const auxEquipKW = auxSummary.totalKW;
     const marginPct = Math.max(0, Number(hvacMarginPct != null ? hvacMarginPct : 15));
     const useOverride = Boolean(room.useOverrideHeatKW);
     const baseSwgKW = useOverride ? Math.max(0, Number(room.overrideHeatKW) || 0) : Math.max(0, Number(switchgearKW) || 0);
-    const designHeatKW = baseSwgKW * (1 + marginPct / 100) + otherHeatKW;
+    const designHeatKW = baseSwgKW * (1 + marginPct / 100) + otherHeatKW + auxEquipKW;
     const designHeatW = designHeatKW * 1000;
     const designBtuHr = designHeatW * 3.41214;
 
@@ -1014,6 +1039,8 @@ window.SGPhysics = (function () {
       baseSwgKW,
       useOverride,
       otherHeatKW,
+      auxEquipKW,
+      auxEquipItems: auxSummary.items,
       marginPct,
       designHeatKW,
       designHeatW,
@@ -1232,13 +1259,85 @@ window.SGPhysics = (function () {
       const evFut = evaluateSwitchgear(tempProject, 'normal_future');
       const evWorst = evaluateSwitchgear(tempProject, 'worst_case');
 
-      const scenarios = {
+      const iecScenarios = {
         normal: mapEvalToSimple(evNormal),
         n1_transfer: mapEvalToSimple(evN1),
         normal_future: mapEvalToSimple(evFut),
         worst_case: mapEvalToSimple(evWorst),
       };
+
+      // Conservative Screening Engine (90°C busbar, 1% DOL/Starter kW, 6% VSD kW, 100% rated fuse/breaker W)
+      const hbbSpec90 = Object.assign({}, hbbSpec, { operatingTempC: 90 });
+      const hbbRes90 = calcBusbarResistance(hbbSpec90, cfg.frequencyHz || 50);
+      const boardLenM_cons = Math.max(1.2, tempCols.length * 0.8);
+      const vbbDropperCols = Math.max(1, tempCols.filter((c) => c.tiers.some((t) => t.role === 'feeder' || t.role === 'interconnector')).length);
+
+      function solveConservative(baseSc, includeFuture, isN1) {
+        const mul = includeFuture ? 1 + futurePct : 1;
+        const I_bus = baseSc.totalBoardA;
+        const wPerM90 = calcBusbarLossPerMetre(hbbRes90, I_bus, cfg.poles || '3P+N', cfg.neutralCurrentRatio || 0.1).wPerMTotal;
+        const hbbLossW = wPerM90 * boardLenM_cons;
+        const vbbLossW = wPerM90 * 0.35 * vbbDropperCols * 1.8; // conservative non-tapered VBB allowance
+        const jointsW = baseSc.jointsW;
+        let dolLoss = 0, vsdLoss = 0, fdrLoss = 0, incLoss = 0, icLoss = 0;
+        tempCols.forEach((c) => {
+          c.tiers.forEach((t) => {
+            if (t.role === 'spacer') return;
+            const activeP = t.phases === '1P' ? 1 : t.phases === '2P' ? 2 : 3;
+            const natP = Number(t.templatePoles) || 3;
+            const pScale = t.role === 'feeder' ? activeP / natP : 1;
+            if (t.role === 'incomer') {
+              incLoss += (Number(t.ratedLossW) || 0) + (Number(t.fixedLossW) || 0);
+            } else if (t.role === 'interconnector') {
+              if (isN1 && Number(t.n1TransferCurrentA) > 0) icLoss += (Number(t.ratedLossW) || 0) + (Number(t.fixedLossW) || 0);
+            } else if (t.category === 'VSD / Inverter' && t.loadKw > 0) {
+              vsdLoss += t.loadKw * 1000 * 0.06; // 6% of kW rating (Appendix A rule of thumb)
+            } else if (t.category && t.category.includes('Starter') && t.loadKw > 0) {
+              dolLoss += t.loadKw * 1000 * 0.01; // 1% of kW rating (Appendix A rule of thumb)
+            } else {
+              fdrLoss += (Number(t.fixedLossW) || 0) + (Number(t.ratedLossW) || 0) * pScale; // 100% rated fuse/breaker W
+            }
+          });
+        });
+        const compSum = (dolLoss + vsdLoss + fdrLoss + incLoss + icLoss) * mul;
+        const busbarW = hbbLossW + vbbLossW + jointsW;
+        const auxW = Number(cfg.auxiliaryLossesW || 120);
+        const totalW = busbarW + compSum + auxW;
+        return {
+          totalBoardA: I_bus,
+          localDivA: baseSc.localDivA,
+          icA: baseSc.icA,
+          hbbPeakWPerM: wPerM90,
+          busbarW,
+          hbbLossW,
+          vbbLossW,
+          jointsW,
+          devicesW: compSum,
+          dolLoss: dolLoss * mul,
+          vsdLoss: vsdLoss * mul,
+          fdrLoss: fdrLoss * mul,
+          incLoss: incLoss * mul,
+          icLoss: icLoss * mul,
+          icCableW: 0,
+          auxW,
+          totalW,
+          totalKW: totalW / 1000,
+          evalRes: baseSc.evalRes,
+        };
+      }
+
+      const consScenarios = {
+        normal: solveConservative(iecScenarios.normal, false, false),
+        n1_transfer: solveConservative(iecScenarios.n1_transfer, false, true),
+        normal_future: solveConservative(iecScenarios.normal_future, true, false),
+        worst_case: solveConservative(iecScenarios.worst_case, true, true),
+      };
+
+      const isCons = sm.calcBasis === 'conservative';
+      const scenarios = isCons ? consScenarios : iecScenarios;
       const active = scenarios[project.activeScenario] || scenarios.normal;
+      const iecActive = iecScenarios[project.activeScenario] || iecScenarios.normal;
+      const consActive = consScenarios[project.activeScenario] || consScenarios.normal;
 
       // Map (col, tier) -> live { iOp, totalW } for instant cell badges
       const cellMap = {};
@@ -1251,10 +1350,12 @@ window.SGPhysics = (function () {
 
       return {
         bbPreset,
-        hbbRes,
-        boardLenM: Math.max(1.2, tempCols.length * 0.8),
+        hbbRes: isCons ? hbbRes90 : hbbRes,
+        boardLenM: boardLenM_cons,
         scenarios,
         active,
+        iecActiveKW: iecActive.totalKW,
+        consActiveKW: consActive.totalKW,
         tempProject,
         activeEvalRes: active.evalRes,
         cellMap,
