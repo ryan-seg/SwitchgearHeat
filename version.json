@@ -1,5 +1,5 @@
 {
-  "version": "3.9.0",
-  "released": "2026-11-30",
-  "notes": "Added Previous Method vs New IEC 60439/61439 Comparison & Justification Waterfall across Web App, Word Calculation Note (.doc), and Excel 01_Summary, plus Level 2 Essential Switchboard (4.85 kW baseline) preset and custom Baseline Pinning."
+  "version": "4.0.0",
+  "released": "2026-12-01",
+  "notes": "Clickable Engineering Check warnings (jump directly to fix), GA Sync from Library (losses & heights), Typical Compartment Height Guide with DIN 43660 / ABB MNS 3.0 / Okken evidence, fixed live datasheet URLs, Ctrl+Click multi-select bulk editing, and resizable/rearrangeable workspace layout."
 }

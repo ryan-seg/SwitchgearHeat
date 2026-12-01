@@ -531,7 +531,16 @@ window.SGPhysics = (function () {
       // If NO active closed incomer feeds this section, the section busbar is de-energised (0 V, 0 A, 0 W)!
       if (activeIncomerTiers.length === 0) {
         if (potentialSecLoadA > 0.1) {
-          warnings.push(`Busbar Section ${secIdx + 1} (${secCols[0].col.name} → ${secCols[secCols.length - 1].col.name}) has ${Math.round(potentialSecLoadA)} A of connected load but NO active closed Incomer — section is de-energised (0 A, 0 W).`);
+          let incTarget = { type: 'column', colIndex: secCols[0].colIndex, tab: 'sld', focusId: 'col-name' };
+          secCols.forEach((c) => {
+            c.tiers.forEach((t) => {
+              if (t.tier.role === 'incomer') {
+                incTarget = { type: 'tier', colIndex: c.colIndex, tierIndex: t.tierIndex, tab: 'sld', focusId: 't-status' };
+              }
+            });
+          });
+          const wText = `Busbar Section ${secIdx + 1} (${secCols[0].col.name} → ${secCols[secCols.length - 1].col.name}) has ${Math.round(potentialSecLoadA)} A of connected load but NO active closed Incomer — section is de-energised (0 A, 0 W).`;
+          warnings.push({ text: wText, target: incTarget, toString() { return this.text; } });
         }
         secCols.forEach((c) => {
           c.colLocalRawA = 0;
@@ -726,15 +735,17 @@ window.SGPhysics = (function () {
     let totalLocalLoadA = 0;
     let totalInterconnectorLoadA = 0;
 
-    // Automated Engineering Rating & Geometry Checks
+    // Automated Engineering Rating & Geometry Checks (with clickable jump-to-fix targets)
     hbbSegments.forEach((s) => {
       if (s.utilizationPct > 100.1) {
-        warnings.push(`Main HBB span (${s.fromColName} → ${s.toColName}) carries ${Math.round(s.currentA)} A (${s.utilizationPct.toFixed(0)}% of ${project.mainBusbar.ratedCurrentA} A rating).`);
+        const wText = `Main HBB span (${s.fromColName} → ${s.toColName}) carries ${Math.round(s.currentA)} A (${s.utilizationPct.toFixed(0)}% of ${project.mainBusbar.ratedCurrentA} A rating).`;
+        warnings.push({ text: wText, target: { type: 'mainBusbar', tab: 'sld', focusId: 'bb-rating' }, toString() { return this.text; } });
       }
     });
     allVbbSegments.forEach((s) => {
       if (s.utilizationPct > 100.1) {
-        warnings.push(`Vertical Busbar in ${s.colName} (${s.fromLabel} → ${s.toLabel}) carries ${Math.round(s.currentA)} A (${s.utilizationPct.toFixed(0)}% of rating).`);
+        const wText = `Vertical Busbar in ${s.colName} (${s.fromLabel} → ${s.toLabel}) carries ${Math.round(s.currentA)} A (${s.utilizationPct.toFixed(0)}% of rating).`;
+        warnings.push({ text: wText, target: { type: 'column', colIndex: s.colIndex, tab: 'sld', focusId: 'col-vbb-rating' }, toString() { return this.text; } });
       }
     });
 
@@ -747,7 +758,8 @@ window.SGPhysics = (function () {
       const usableColHeightMm = cr.usableBottomMm - cr.usableTopMm;
       const stackedHeightMm = cr.tiers.reduce((sum, t) => sum + t.heightMm, 0);
       if (stackedHeightMm > usableColHeightMm + 1) {
-        warnings.push(`${cr.col.name}: Stacked compartment height (${stackedHeightMm} mm) exceeds usable cubicle zone (${usableColHeightMm} mm).`);
+        const wText = `${cr.col.name}: Stacked compartment height (${stackedHeightMm} mm) exceeds usable cubicle zone (${usableColHeightMm} mm).`;
+        warnings.push({ text: wText, target: { type: 'column', colIndex: cr.colIndex, tab: 'ga', focusId: 'col-autofit-heights' }, toString() { return this.text; } });
       }
 
       totalLocalLoadA += cr.colLocalDiversifiedA;
@@ -761,7 +773,8 @@ window.SGPhysics = (function () {
         totalTakeoffAndJointW += tr.takeoffLossW || 0;
 
         if (tr.isActive && tr.tier.role !== 'spacer' && tr.iOp > (Number(tr.tier.ratedCurrentA) || 1) * 1.002) {
-          warnings.push(`${tr.tier.tag} (${cr.col.name}): Operating current ${tr.iOp.toFixed(0)} A exceeds device rating ${tr.tier.ratedCurrentA} A.`);
+          const wText = `${tr.tier.tag} (${cr.col.name}): Operating current ${tr.iOp.toFixed(0)} A exceeds device rating ${tr.tier.ratedCurrentA} A.`;
+          warnings.push({ text: wText, target: { type: 'tier', colIndex: cr.colIndex, tierIndex: tr.tierIndex, tab: 'sld', focusId: 't-rated-a' }, toString() { return this.text; } });
         }
 
         if (tr.tier.role === 'spacer') {

@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '3.9.0';
+  const APP_VERSION = '4.0.0';
 
   function loadInitialProject() {
     try {
@@ -34,11 +34,134 @@
 
   let project = loadInitialProject();
   let selection = { type: 'mainBusbar' };
+  let multiSelection = null; // { type: 'tiers', items: [{colIndex, tierIndex}] } | { type: 'columns', items: [colIndex] }
   let activeTab = 'sld';
   let gaOptions = { showHeatmap: true, showDimensions: true, showBusbars: true };
   let lastEvalRes = null;
   let libFilterCategory = 'ALL';
   let libSearchQuery = '';
+
+  // Workspace Layout Preferences (persisted in localStorage)
+  const LAYOUT_KEY = 'sg_layout_prefs_v1';
+  const DEFAULT_LAYOUT = {
+    inspectorSide: 'right', // 'right' | 'left'
+    inspectorWidthPx: 380,
+    summaryPosition: 'top', // 'top' | 'bottom'
+    layoutEditMode: false,
+    scheduleCardOrder: null,
+  };
+  function loadLayoutPrefs() {
+    try {
+      const raw = localStorage.getItem(LAYOUT_KEY);
+      if (raw) return Object.assign({}, DEFAULT_LAYOUT, JSON.parse(raw));
+    } catch (e) {}
+    return Object.assign({}, DEFAULT_LAYOUT);
+  }
+  let layoutPrefs = loadLayoutPrefs();
+  function saveLayoutPrefs() {
+    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layoutPrefs)); } catch (e) {}
+  }
+  function applyLayoutPrefs() {
+    const appEl = document.getElementById('app');
+    const wsEl = document.getElementById('detailed-workspace');
+    if (appEl) {
+      appEl.classList.toggle('layout-summary-bottom', layoutPrefs.summaryPosition === 'bottom');
+      appEl.classList.toggle('layout-edit-mode', !!layoutPrefs.layoutEditMode);
+    }
+    if (wsEl) {
+      wsEl.classList.toggle('layout-inspector-left', layoutPrefs.inspectorSide === 'left');
+      const w = Math.min(680, Math.max(260, Number(layoutPrefs.inspectorWidthPx) || 380));
+      wsEl.style.setProperty('--inspector-w', `${w}px`);
+    }
+    const btnLayout = document.getElementById('btn-layout-menu');
+    if (btnLayout) {
+      btnLayout.classList.toggle('btn-primary', !!layoutPrefs.layoutEditMode);
+      btnLayout.classList.toggle('btn-secondary', !layoutPrefs.layoutEditMode);
+    }
+  }
+
+  function syncTiersFromLibrary(specificTierRefs, triggerBtn) {
+    const lib = project.deviceLibrary || [];
+    let updatedCount = 0;
+    pushUndo();
+    const applyOne = (colIdx, tierIdx) => {
+      const col = project.columns[colIdx];
+      const tier = col && col.tiers[tierIdx];
+      if (!tier || !tier.templateId) return;
+      const tpl = lib.find((x) => x.id === tier.templateId);
+      if (!tpl) return;
+      tier.category = tpl.category;
+      tier.ratedCurrentA = Number(tpl.ratedCurrentA) || tier.ratedCurrentA;
+      tier.ratedLossW = Number(tpl.ratedLossW) || 0;
+      tier.fixedLossW = Number(tpl.fixedLossW) || 0;
+      tier.lossModel = tpl.lossModel || tier.lossModel || 'quadratic';
+      tier.heightMm = Number(tpl.defaultHeightMm) || tier.heightMm || 250;
+      if (tpl.subComponents) {
+        tier.subComponents = JSON.parse(JSON.stringify(tpl.subComponents));
+      }
+      if (tpl.sourceRef) tier.sourceRef = tpl.sourceRef;
+      if (tpl.sourceUrl) tier.sourceUrl = tpl.sourceUrl;
+      updatedCount += 1;
+    };
+
+    if (Array.isArray(specificTierRefs) && specificTierRefs.length > 0) {
+      specificTierRefs.forEach((ref) => applyOne(ref.colIndex, ref.tierIndex));
+    } else {
+      project.columns.forEach((col, cIdx) => {
+        (col.tiers || []).forEach((_, tIdx) => applyOne(cIdx, tIdx));
+      });
+    }
+    renderAll();
+    if (triggerBtn) {
+      const orig = triggerBtn.textContent;
+      triggerBtn.textContent = updatedCount > 0 ? `✓ Synced ${updatedCount} items` : 'No matching templates';
+      setTimeout(() => { triggerBtn.textContent = orig; }, 2200);
+    }
+    return updatedCount;
+  }
+
+  function jumpToWarningTarget(target) {
+    if (!target) return;
+    multiSelection = null;
+    if (project.uiMode === 'simple') {
+      project.uiMode = 'detailed';
+    }
+    if (target.tab) {
+      activeTab = target.tab;
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === activeTab));
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + activeTab));
+    }
+    if (target.type === 'mainBusbar') {
+      selection = { type: 'mainBusbar' };
+    } else if (target.type === 'column' && target.colIndex != null) {
+      selection = { type: 'column', colIndex: target.colIndex };
+    } else if (target.type === 'tier' && target.colIndex != null && target.tierIndex != null) {
+      selection = { type: 'tier', colIndex: target.colIndex, tierIndex: target.tierIndex };
+    }
+    renderAll(true);
+
+    // Open mobile inspector drawer if on narrow viewport
+    const inspPanel = document.getElementById('inspector-panel');
+    const inspBackdrop = document.getElementById('mobile-inspector-backdrop');
+    if (window.innerWidth <= 960 && inspPanel && inspBackdrop) {
+      inspPanel.classList.add('mobile-open');
+      inspBackdrop.classList.add('active');
+    }
+
+    if (target.focusId) {
+      requestAnimationFrame(() => {
+        const el = document.getElementById(target.focusId);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.focus();
+          el.classList.remove('fix-pulse');
+          void el.offsetWidth;
+          el.classList.add('fix-pulse');
+          setTimeout(() => el.classList.remove('fix-pulse'), 1800);
+        }
+      });
+    }
+  }
 
   // Zoom state per diagram
   let sldZoom = 1.0;
@@ -225,7 +348,19 @@
         warnBar.style.display = 'flex';
         warnBar.innerHTML =
           `<strong style="color:var(--warm);">⚠️ Engineering Checks (${warns.length}):</strong>` +
-          warns.map((w) => `<span class="warn-chip">${esc(w)}</span>`).join('');
+          warns
+            .map((w, idx) => {
+              const txt = typeof w === 'string' ? w : w.text;
+              const hasTarget = typeof w === 'object' && w && w.target;
+              return `<button type="button" class="warn-chip ${hasTarget ? 'warn-chip-clickable' : ''}" data-warn-idx="${idx}" title="${hasTarget ? 'Click to jump directly to the input to fix this issue' : ''}">${esc(txt)}${hasTarget ? ' <span class="warn-fix-cue">Fix ↗</span>' : ''}</button>`;
+            })
+            .join('');
+        warnBar.querySelectorAll('[data-warn-idx]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const w = warns[Number(btn.dataset.warnIdx)];
+            if (w && w.target) jumpToWarningTarget(w.target);
+          });
+        });
       }
     }
   }
@@ -381,10 +516,26 @@
   }
 
   // --- SLD & GA Views ---
+  function applyMultiSelectionVisuals(container) {
+    if (!multiSelection || !multiSelection.items || multiSelection.items.length < 2) return;
+    if (multiSelection.type === 'tiers') {
+      multiSelection.items.forEach(({ colIndex, tierIndex }) => {
+        const el = container.querySelector(`[data-select-type="tier"][data-col-index="${colIndex}"][data-tier-index="${tierIndex}"]`);
+        if (el) el.classList.add('multi-selected-el');
+      });
+    } else if (multiSelection.type === 'columns') {
+      multiSelection.items.forEach((colIndex) => {
+        const el = container.querySelector(`[data-select-type="column"][data-col-index="${colIndex}"]`);
+        if (el) el.classList.add('multi-selected-el');
+      });
+    }
+  }
+
   function renderSLDView(evalRes) {
     const container = document.getElementById('sld-container');
     container.innerHTML = window.SGSLD.renderSLD(project, evalRes, selection, sldZoom);
     document.getElementById('sld-zoom-pct').textContent = Math.round(sldZoom * 100) + '%';
+    applyMultiSelectionVisuals(container);
     bindDiagramEvents(container);
   }
 
@@ -392,6 +543,7 @@
     const container = document.getElementById('ga-container');
     container.innerHTML = window.SGGA.renderGA(project, evalRes, selection, gaOptions, gaZoom);
     document.getElementById('ga-zoom-pct').textContent = Math.round(gaZoom * 100) + '%';
+    applyMultiSelectionVisuals(container);
     bindDiagramEvents(container);
   }
 
@@ -598,7 +750,7 @@
         }
       };
 
-      const onUp = () => {
+      const onUp = (upEvent) => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         dragGhostEl.classList.remove('active');
@@ -606,7 +758,7 @@
         clearHighlights();
 
         if (!isDragging) {
-          if (selectEl) handleSelectElement(selectEl);
+          if (selectEl) handleSelectElement(selectEl, upEvent);
           return;
         }
 
@@ -648,8 +800,62 @@
     };
   }
 
-  function handleSelectElement(el) {
+  function handleSelectElement(el, evt) {
     const type = el.dataset.selectType;
+    const isCtrl = !!(evt && (evt.ctrlKey || evt.metaKey));
+
+    if (isCtrl && (type === 'tier' || type === 'column')) {
+      if (type === 'tier') {
+        const cIdx = Number(el.dataset.colIndex);
+        const tIdx = Number(el.dataset.tierIndex);
+        if (!multiSelection || multiSelection.type !== 'tiers') {
+          const seed = [];
+          if (selection && selection.type === 'tier') {
+            seed.push({ colIndex: selection.colIndex, tierIndex: selection.tierIndex });
+          }
+          multiSelection = { type: 'tiers', items: seed };
+        }
+        const existsIdx = multiSelection.items.findIndex((x) => x.colIndex === cIdx && x.tierIndex === tIdx);
+        if (existsIdx >= 0) {
+          multiSelection.items.splice(existsIdx, 1);
+        } else {
+          multiSelection.items.push({ colIndex: cIdx, tierIndex: tIdx });
+        }
+        if (multiSelection.items.length === 1) {
+          selection = { type: 'tier', colIndex: multiSelection.items[0].colIndex, tierIndex: multiSelection.items[0].tierIndex };
+          multiSelection = null;
+        } else if (multiSelection.items.length === 0) {
+          multiSelection = null;
+        } else {
+          selection = { type: 'tier', colIndex: cIdx, tierIndex: tIdx };
+        }
+      } else if (type === 'column') {
+        const cIdx = Number(el.dataset.colIndex);
+        if (!multiSelection || multiSelection.type !== 'columns') {
+          const seed = [];
+          if (selection && selection.type === 'column') seed.push(selection.colIndex);
+          multiSelection = { type: 'columns', items: seed };
+        }
+        const existsIdx = multiSelection.items.indexOf(cIdx);
+        if (existsIdx >= 0) {
+          multiSelection.items.splice(existsIdx, 1);
+        } else {
+          multiSelection.items.push(cIdx);
+        }
+        if (multiSelection.items.length === 1) {
+          selection = { type: 'column', colIndex: multiSelection.items[0] };
+          multiSelection = null;
+        } else if (multiSelection.items.length === 0) {
+          multiSelection = null;
+        } else {
+          selection = { type: 'column', colIndex: cIdx };
+        }
+      }
+      renderAll(true);
+      return;
+    }
+
+    multiSelection = null;
     if (type === 'mainBusbar') {
       selection = { type: 'mainBusbar' };
     } else if (type === 'column') {
@@ -852,11 +1058,230 @@
     renderAll();
   }
 
+  // --- Multi-Select Bulk Editor Inspector (Ctrl+Click multiple compartments or columns) ---
+  function renderMultiSelectInspector(bodyEl, titleEl, badgeEl) {
+    const isTiers = multiSelection.type === 'tiers';
+    const count = multiSelection.items.length;
+    titleEl.textContent = isTiers ? `${count} Compartments Selected` : `${count} Columns Selected`;
+    badgeEl.textContent = 'Bulk Edit';
+
+    if (isTiers) {
+      const selectedList = multiSelection.items
+        .map(({ colIndex, tierIndex }) => {
+          const col = project.columns[colIndex];
+          const tr = col && col.tiers[tierIndex];
+          return tr ? `${col.name}: ${tr.tag}` : null;
+        })
+        .filter(Boolean);
+
+      bodyEl.innerHTML = `
+        <div class="insp-section">
+          <div class="insp-section-title">Selected Compartments (Ctrl+Click to toggle)</div>
+          <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px;">
+            ${selectedList.map((s) => `<span class="pill-badge">${esc(s)}</span>`).join('')}
+          </div>
+          <div class="action-row">
+            <button id="ms-sync-lib" class="btn btn-sm btn-primary">🔄 Sync Selected from Library</button>
+            <button id="ms-clear" class="btn btn-sm btn-secondary">Clear Multi-Select</button>
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <div class="insp-section-title">Bulk Update Properties (Leave blank to keep existing)</div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Compartment Height (mm)</label>
+              <input type="number" id="ms-height" placeholder="e.g. 250" min="100" max="1800" step="25" />
+            </div>
+            <div class="field">
+              <label>Status</label>
+              <select id="ms-status">
+                <option value="">— No change —</option>
+                <option value="active">Active</option>
+                <option value="future">Future</option>
+                <option value="standby">Standby</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Phases / Poles</label>
+              <select id="ms-phases">
+                <option value="">— No change —</option>
+                <option value="3P">3-Phase (3P)</option>
+                <option value="2P">Double Pole (2P)</option>
+                <option value="1P">Single Phase (1P)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Load Factor / Load %</label>
+              <input type="number" id="ms-load-pct" placeholder="e.g. 75" min="0" max="125" step="5" />
+            </div>
+            <div class="field">
+              <label>Operating Current (A)</label>
+              <input type="number" id="ms-amps" placeholder="e.g. 100" min="0" max="4000" step="5" />
+            </div>
+            <div class="field">
+              <label>Power Factor (PF)</label>
+              <input type="number" id="ms-pf" placeholder="e.g. 0.85" min="0.4" max="1.0" step="0.01" />
+            </div>
+          </div>
+          <div class="field" style="margin-top:8px;">
+            <label>Apply Device / Fuse Template to All Selected</label>
+            <select id="ms-tpl">
+              <option value="">— Keep existing devices —</option>
+              ${renderFilteredTemplateOptions('ALL', '', false, 'ALL')}
+            </select>
+          </div>
+          <div class="action-row" style="margin-top:10px;">
+            <button id="ms-apply-tiers" class="btn btn-sm btn-primary">✓ Apply to ${count} Compartments</button>
+            <button id="ms-delete-tiers" class="btn btn-sm btn-danger">🗑 Delete ${count}</button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('ms-clear').addEventListener('click', () => {
+        multiSelection = null;
+        renderAll(true);
+      });
+      document.getElementById('ms-sync-lib').addEventListener('click', (e) => {
+        syncTiersFromLibrary(multiSelection.items, e.currentTarget);
+      });
+      document.getElementById('ms-apply-tiers').addEventListener('click', () => {
+        const hVal = document.getElementById('ms-height').value;
+        const stVal = document.getElementById('ms-status').value;
+        const phVal = document.getElementById('ms-phases').value;
+        const lpVal = document.getElementById('ms-load-pct').value;
+        const aVal = document.getElementById('ms-amps').value;
+        const pfVal = document.getElementById('ms-pf').value;
+        const tplVal = document.getElementById('ms-tpl').value;
+        pushUndo();
+        multiSelection.items.forEach(({ colIndex, tierIndex }) => {
+          const col = project.columns[colIndex];
+          const tr = col && col.tiers[tierIndex];
+          if (!tr) return;
+          if (tplVal) {
+            const tpl = (project.deviceLibrary || []).find((x) => x.id === tplVal);
+            if (tpl) {
+              tr.templateId = tpl.id;
+              tr.category = tpl.category;
+              tr.description = tpl.name;
+              tr.ratedCurrentA = Number(tpl.ratedCurrentA) || tr.ratedCurrentA;
+              tr.ratedLossW = Number(tpl.ratedLossW) || 0;
+              tr.fixedLossW = Number(tpl.fixedLossW) || 0;
+              tr.lossModel = tpl.lossModel || 'quadratic';
+              tr.heightMm = Number(tpl.defaultHeightMm) || tr.heightMm;
+              if (tpl.subComponents) tr.subComponents = JSON.parse(JSON.stringify(tpl.subComponents));
+            }
+          }
+          if (hVal !== '') tr.heightMm = Math.max(100, Number(hVal) || tr.heightMm);
+          if (stVal) tr.status = stVal;
+          if (phVal) tr.phases = phVal;
+          if (lpVal !== '') tr.loadPercent = Math.max(0, Number(lpVal) || 0);
+          if (aVal !== '') {
+            tr.loadInputMode = 'current_a';
+            tr.operatingCurrentA = Math.max(0, Number(aVal) || 0);
+          }
+          if (pfVal !== '') tr.powerFactor = Math.min(1, Math.max(0.4, Number(pfVal) || 0.85));
+        });
+        renderAll();
+      });
+      document.getElementById('ms-delete-tiers').addEventListener('click', () => {
+        pushUndo();
+        // Sort descending by colIndex, tierIndex so splices never shift remaining indices
+        const sorted = [...multiSelection.items].sort((a, b) => (b.colIndex - a.colIndex) || (b.tierIndex - a.tierIndex));
+        sorted.forEach(({ colIndex, tierIndex }) => {
+          const col = project.columns[colIndex];
+          if (col && col.tiers[tierIndex]) col.tiers.splice(tierIndex, 1);
+        });
+        multiSelection = null;
+        selection = { type: 'mainBusbar' };
+        renderAll();
+      });
+      return;
+    }
+
+    // Multiple Columns Selected
+    const colNames = multiSelection.items.map((cIdx) => (project.columns[cIdx] ? project.columns[cIdx].name : null)).filter(Boolean);
+    bodyEl.innerHTML = `
+      <div class="insp-section">
+        <div class="insp-section-title">Selected Columns (Ctrl+Click to toggle)</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px;">
+          ${colNames.map((s) => `<span class="pill-badge">${esc(s)}</span>`).join('')}
+        </div>
+        <button id="ms-clear-col" class="btn btn-sm btn-secondary">Clear Multi-Select</button>
+      </div>
+      <div class="insp-section">
+        <div class="insp-section-title">Bulk Update Column Properties</div>
+        <div class="form-grid">
+          <div class="field">
+            <label>Column Width (mm)</label>
+            <input type="number" id="ms-col-width" placeholder="e.g. 800" min="400" max="1600" step="50" />
+          </div>
+          <div class="field">
+            <label>VBB Rating (A)</label>
+            <input type="number" id="ms-vbb-rating" placeholder="e.g. 800" min="250" max="4000" step="50" />
+          </div>
+          <div class="field">
+            <label>VBB Operating Temp (°C)</label>
+            <input type="number" id="ms-vbb-temp" placeholder="e.g. 70" min="30" max="110" step="5" />
+          </div>
+          <div class="field">
+            <label>VBB AC Factor (S)</label>
+            <input type="number" id="ms-vbb-s" placeholder="e.g. 1.20" min="1.0" max="2.0" step="0.05" />
+          </div>
+        </div>
+        <div class="action-row" style="margin-top:10px;">
+          <button id="ms-apply-cols" class="btn btn-sm btn-primary">✓ Apply to ${count} Columns</button>
+          <button id="ms-autofit-cols" class="btn btn-sm btn-secondary">↕ Auto-Fit Heights</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('ms-clear-col').addEventListener('click', () => {
+      multiSelection = null;
+      renderAll(true);
+    });
+    document.getElementById('ms-apply-cols').addEventListener('click', () => {
+      const wVal = document.getElementById('ms-col-width').value;
+      const rVal = document.getElementById('ms-vbb-rating').value;
+      const tVal = document.getElementById('ms-vbb-temp').value;
+      const sVal = document.getElementById('ms-vbb-s').value;
+      pushUndo();
+      multiSelection.items.forEach((cIdx) => {
+        const col = project.columns[cIdx];
+        if (!col) return;
+        if (wVal !== '') col.widthMm = Math.max(400, Number(wVal) || col.widthMm);
+        if (col.verticalBusbar) {
+          if (rVal !== '') col.verticalBusbar.ratedCurrentA = Math.max(100, Number(rVal) || col.verticalBusbar.ratedCurrentA);
+          if (tVal !== '') col.verticalBusbar.operatingTempC = Math.max(25, Number(tVal) || 70);
+          if (sVal !== '') col.verticalBusbar.manualSFactor = Math.max(1.0, Number(sVal) || 1.2);
+        }
+      });
+      renderAll();
+    });
+    document.getElementById('ms-autofit-cols').addEventListener('click', () => {
+      const usableH = Math.max(800, Number(project.config.panelHeightMm || 2200) - Number(project.config.hbbZoneHeightMm || 400) - Number(project.config.cableZoneHeightMm || 300));
+      pushUndo();
+      multiSelection.items.forEach((cIdx) => {
+        const col = project.columns[cIdx];
+        if (!col || !col.tiers.length) return;
+        const sumH = col.tiers.reduce((s, tr) => s + (Number(tr.heightMm) || 250), 0);
+        if (sumH > usableH) {
+          const scale = usableH / sumH;
+          col.tiers.forEach((tr) => { tr.heightMm = Math.max(120, Math.floor((Number(tr.heightMm) || 250) * scale)); });
+        }
+      });
+      renderAll();
+    });
+  }
+
   // --- Right Context Inspector ---
   function renderInspector(evalRes) {
     const titleEl = document.getElementById('inspector-title');
     const badgeEl = document.getElementById('inspector-badge');
     const bodyEl = document.getElementById('inspector-body');
+
+    if (multiSelection && multiSelection.items && multiSelection.items.length >= 2) {
+      return renderMultiSelectInspector(bodyEl, titleEl, badgeEl);
+    }
 
     if (selection.type === 'mainBusbar') {
       titleEl.textContent = 'Main Horizontal Busbar';
@@ -2100,6 +2525,7 @@
         renderInspector(evalRes);
       });
     });
+    applyReorderableCards(el, 'scheduleCardOrder');
   }
 
   // --- TAB 4: Editable Device, Fuse & Starter Library (Sorted: Type -> Manufacturer -> Model -> Size) ---
@@ -2117,7 +2543,46 @@
         return true;
       });
 
+    const heightGuide = window.SGCatalog.COMPARTMENT_HEIGHT_GUIDE || [];
+    const srcUrls = window.SGCatalog.SOURCE_URLS || {};
+
     el.innerHTML = `
+      <div class="card">
+        <h3>
+          Typical LV Switchgear Compartment Heights &amp; Modular Standards Guide
+          <div class="action-row">
+            <a href="${esc(srcUrls.abbMns || 'https://new.abb.com')}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary" style="text-decoration:none;">ABB MNS 3.0 (25mm E-Grid) ↗</a>
+            <a href="${esc(srcUrls.schneiderOkken || 'https://www.se.com')}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary" style="text-decoration:none;">Schneider Okken (50mm Pitch) ↗</a>
+            <button id="lib-push-heights-btn" class="btn btn-sm btn-primary" title="Sync all matching compartments on your active board with the latest losses & typical heights from this library">🔄 Sync Board from Library</button>
+          </div>
+        </h3>
+        <div style="overflow-x:auto;">
+          <table class="data-table" style="font-size:11.5px;">
+            <thead>
+              <tr>
+                <th>Device / Functional Unit Type</th>
+                <th>Typical Compartment Height</th>
+                <th>Modular Grid Equivalent</th>
+                <th>Standards &amp; Manufacturer Evidence</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${heightGuide
+                .map(
+                  (g) => `
+                <tr>
+                  <td><strong>${esc(g.type)}</strong></td>
+                  <td style="font-family:var(--font-mono);color:var(--accent);font-weight:700;">${esc(g.heightMm)}</td>
+                  <td>${esc(g.moduleSpec)}</td>
+                  <td style="color:var(--text-2);">${esc(g.basis)}</td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="card">
         <h3>
           Editable IEC Protective Device, Eaton HRC Fuse &amp; Starter Library (${project.deviceLibrary.length} items · Sorted: Type → Manufacturer → Model → Size)
@@ -2156,6 +2621,7 @@
                 <th class="num"><span class="help-label" data-help="tier.pn">Pn (W)</span></th>
                 <th class="num"><span class="help-label" data-help="tier.pfix">Fix (W)</span></th>
                 <th class="num"><span class="help-label" data-help="tier.height">H (mm)</span></th>
+                <th>Typical Height Basis</th>
                 <th>Evidence / Datasheet Link (Optional)</th>
                 <th>Actions</th>
               </tr>
@@ -2173,6 +2639,7 @@
                   <td class="num"><input type="number" data-lib-idx="${idx}" data-lib-field="ratedLossW" value="${t.ratedLossW}" style="width:92px;" /></td>
                   <td class="num"><input type="number" data-lib-idx="${idx}" data-lib-field="fixedLossW" value="${t.fixedLossW || 0}" style="width:82px;" /></td>
                   <td class="num"><input type="number" data-lib-idx="${idx}" data-lib-field="defaultHeightMm" value="${t.defaultHeightMm || 250}" style="width:86px;" /></td>
+                  <td style="font-size:10.5px;color:var(--text-2);min-width:170px;">${esc(t.heightRef || window.SGCatalog.getTypicalHeightEvidence(t))}</td>
                   <td>
                     <div style="display:flex;gap:4px;align-items:center;">
                       <input type="url" data-lib-idx="${idx}" data-lib-field="sourceUrl" value="${esc(t.sourceUrl || '')}" placeholder="https://… (optional)" title="${esc(t.sourceRef || 'Optional datasheet / standard evidence URL')}" style="width:145px;" />
@@ -2188,6 +2655,11 @@
         </div>
       </div>
     `;
+
+    const pushLibBtn = document.getElementById('lib-push-heights-btn');
+    if (pushLibBtn) {
+      pushLibBtn.addEventListener('click', () => syncTiersFromLibrary(null, pushLibBtn));
+    }
 
     document.getElementById('lib-search').addEventListener('input', (e) => {
       libSearchQuery = e.target.value;
@@ -3411,8 +3883,168 @@
     } catch (e) {}
   }
 
+  function initWorkspaceSplitter() {
+    const splitter = document.getElementById('workspace-splitter');
+    const wsEl = document.getElementById('detailed-workspace');
+    if (!splitter || !wsEl) return;
+    let dragging = false;
+    splitter.addEventListener('pointerdown', (e) => {
+      if (window.innerWidth <= 960) return;
+      dragging = true;
+      splitter.classList.add('dragging');
+      splitter.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    splitter.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const rect = wsEl.getBoundingClientRect();
+      const rawW = layoutPrefs.inspectorSide === 'left' ? e.clientX - rect.left : rect.right - e.clientX;
+      const clamped = Math.round(Math.min(680, Math.max(260, rawW)));
+      layoutPrefs.inspectorWidthPx = clamped;
+      wsEl.style.setProperty('--inspector-w', `${clamped}px`);
+    });
+    const stopDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      splitter.classList.remove('dragging');
+      saveLayoutPrefs();
+    };
+    splitter.addEventListener('pointerup', stopDrag);
+    splitter.addEventListener('pointercancel', stopDrag);
+  }
+
+  function applyReorderableCards(container, keyName) {
+    if (!container) return;
+    const cards = Array.from(container.children).filter((c) => c.classList.contains('card'));
+    cards.forEach((c, idx) => {
+      if (!c.dataset.cardId) c.dataset.cardId = `${keyName}-${idx}`;
+    });
+    const savedOrder = layoutPrefs[keyName];
+    if (Array.isArray(savedOrder) && savedOrder.length) {
+      savedOrder.forEach((cid) => {
+        const match = cards.find((c) => c.dataset.cardId === cid);
+        if (match) container.appendChild(match);
+      });
+    }
+    const orderedCards = Array.from(container.children).filter((c) => c.classList.contains('card'));
+    orderedCards.forEach((c) => {
+      let bar = c.querySelector('.card-reorder-controls');
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.className = 'card-reorder-controls';
+        bar.innerHTML = `<span class="card-drag-lbl">⋮⋮ Move Section</span><button type="button" class="btn btn-sm btn-secondary" data-move-card="-1" title="Move section up">↑</button><button type="button" class="btn btn-sm btn-secondary" data-move-card="1" title="Move section down">↓</button>`;
+        c.insertBefore(bar, c.firstChild);
+        bar.querySelectorAll('[data-move-card]').forEach((btn) => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const dir = Number(btn.dataset.moveCard);
+            const cur = Array.from(container.children).filter((x) => x.classList.contains('card'));
+            const i = cur.indexOf(c);
+            const targetIdx = i + dir;
+            if (targetIdx < 0 || targetIdx >= cur.length) return;
+            if (dir < 0) container.insertBefore(c, cur[targetIdx]);
+            else container.insertBefore(cur[targetIdx], c);
+            layoutPrefs[keyName] = Array.from(container.children)
+              .filter((x) => x.classList.contains('card'))
+              .map((x) => x.dataset.cardId);
+            saveLayoutPrefs();
+          });
+        });
+      }
+    });
+  }
+
+  function openLayoutModal() {
+    let overlay = document.getElementById('layout-modal-overlay');
+    if (overlay) overlay.remove();
+    overlay = document.createElement('div');
+    overlay.id = 'layout-modal-overlay';
+    overlay.className = 'modal-overlay open';
+    overlay.style.zIndex = '2500';
+    overlay.innerHTML = `
+      <div class="modal-card" style="max-width:480px;">
+        <div class="modal-header">
+          <div>
+            <h3>⊞ Workspace Layout &amp; Section Arrangement</h3>
+            <div class="modal-sub">Resize panels, swap sides, or rearrange section cards (saved automatically).</div>
+          </div>
+          <button class="modal-close" id="layout-close" title="Close">×</button>
+        </div>
+        <div class="modal-body" style="gap:12px;">
+          <div class="form-grid">
+            <div class="field">
+              <label>Inspector Panel Side</label>
+              <select id="lay-insp-side">
+                <option value="right" ${layoutPrefs.inspectorSide !== 'left' ? 'selected' : ''}>Right Side (Default)</option>
+                <option value="left" ${layoutPrefs.inspectorSide === 'left' ? 'selected' : ''}>Left Side</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Scenario &amp; KPI Strip</label>
+              <select id="lay-sum-pos">
+                <option value="top" ${layoutPrefs.summaryPosition !== 'bottom' ? 'selected' : ''}>Top of Workspace (Default)</option>
+                <option value="bottom" ${layoutPrefs.summaryPosition === 'bottom' ? 'selected' : ''}>Bottom of Workspace</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label>Inspector Panel Width: <strong id="lay-w-val">${layoutPrefs.inspectorWidthPx} px</strong> (or drag the splitter bar between panels)</label>
+            <input type="range" id="lay-insp-w" min="260" max="680" step="10" value="${layoutPrefs.inspectorWidthPx}" />
+          </div>
+          <label class="report-check-item" style="padding:8px;background:var(--bg-2);border-radius:6px;">
+            <input type="checkbox" id="lay-edit-cards" ${layoutPrefs.layoutEditMode ? 'checked' : ''} />
+            <span><strong>Show ↑/↓ Section Rearrange Handles</strong> on Schedule &amp; Audit cards</span>
+          </label>
+          <div class="action-row" style="justify-content:space-between;margin-top:4px;">
+            <button id="lay-reset" class="btn btn-sm btn-secondary">↺ Reset Default Layout</button>
+            <button id="lay-done" class="btn btn-sm btn-primary">Done</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.querySelector('#layout-close').addEventListener('click', close);
+    overlay.querySelector('#lay-done').addEventListener('click', close);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+
+    overlay.querySelector('#lay-insp-side').addEventListener('change', (e) => {
+      layoutPrefs.inspectorSide = e.target.value;
+      saveLayoutPrefs();
+      applyLayoutPrefs();
+    });
+    overlay.querySelector('#lay-sum-pos').addEventListener('change', (e) => {
+      layoutPrefs.summaryPosition = e.target.value;
+      saveLayoutPrefs();
+      applyLayoutPrefs();
+    });
+    overlay.querySelector('#lay-insp-w').addEventListener('input', (e) => {
+      layoutPrefs.inspectorWidthPx = Number(e.target.value);
+      overlay.querySelector('#lay-w-val').textContent = `${layoutPrefs.inspectorWidthPx} px`;
+      saveLayoutPrefs();
+      applyLayoutPrefs();
+    });
+    overlay.querySelector('#lay-edit-cards').addEventListener('change', (e) => {
+      layoutPrefs.layoutEditMode = e.target.checked;
+      saveLayoutPrefs();
+      applyLayoutPrefs();
+    });
+    overlay.querySelector('#lay-reset').addEventListener('click', () => {
+      layoutPrefs = Object.assign({}, DEFAULT_LAYOUT);
+      saveLayoutPrefs();
+      applyLayoutPrefs();
+      renderAll(true);
+      close();
+    });
+  }
+
   // --- Wire Static Shell Controls ---
   function initControls() {
+    applyLayoutPrefs();
+    initWorkspaceSplitter();
+    const btnLayout = document.getElementById('btn-layout-menu');
+    if (btnLayout) btnLayout.addEventListener('click', openLayoutModal);
+
     // Load saved theme
     let savedTheme = 'dark';
     try {
@@ -3519,6 +4151,10 @@
       gaOptions.showBusbars = e.target.checked;
       renderAll(true);
     });
+    const gaSyncBtn = document.getElementById('ga-sync-library');
+    if (gaSyncBtn) {
+      gaSyncBtn.addEventListener('click', () => syncTiersFromLibrary(null, gaSyncBtn));
+    }
     document.getElementById('ga-add-spare-col').addEventListener('click', () => addNewColumn('spare'));
     document.getElementById('ga-export-svg').addEventListener('click', () => {
       window.SGReport.exportSVG('ga-svg', `${project.meta.projectNumber || 'switchgear'}_GA.svg`);

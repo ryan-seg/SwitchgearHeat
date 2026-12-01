@@ -9,9 +9,9 @@
   <meta name="description" content="IEC 60439 / 61439 LV Switchgear Thermal & Heat Loss Calculator with Joule busbar physics, Eaton HRC fuses, interactive SLD, General Arrangement, and step-by-step calculation breakdown." />
   <meta name="theme-color" content="#0b1120" />
   <title>Switchgear Heat Loss Calculator — IEC 60439 / 61439</title>
-  <link rel="icon" href="./favicon.svg?v=3.9.0" type="image/svg+xml" />
-  <link rel="manifest" href="./manifest.json?v=3.9.0" />
-  <link rel="stylesheet" href="./css/styles.css?v=3.9.0" />
+  <link rel="icon" href="./favicon.svg?v=4.0.0" type="image/svg+xml" />
+  <link rel="manifest" href="./manifest.json?v=4.0.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=4.0.0" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -20,7 +20,7 @@
       <div class="topbar-brand">
         <div class="brand-badge">⚡</div>
         <div style="flex:1;min-width:0;">
-          <h1 class="brand-title">Switchgear Thermal &amp; Heat Loss Calculator <span id="app-version-badge" class="version-pill">v3.9.0</span></h1>
+          <h1 class="brand-title">Switchgear Thermal &amp; Heat Loss Calculator <span id="app-version-badge" class="version-pill">v4.0.0</span></h1>
           <div class="brand-sub">IEC 60439 / 61439 · Simple &amp; Detailed Modes · Joule Busbars · Eaton HRC Fuses · Room Cooling</div>
         </div>
         <button id="btn-mobile-menu" class="btn btn-secondary mobile-only-btn" aria-label="Toggle Menu" aria-expanded="false">☰ Menu</button>
@@ -32,6 +32,7 @@
           <button id="mode-btn-detailed" class="mode-btn active" title="Full SLD, General Arrangement, individual circuits & busbar segments">🔧 Detailed Mode</button>
         </div>
         <button id="btn-calc-help" class="btn btn-secondary" title="Live step-by-step calculation breakdown, governing equations & datasheet source references">📖 Calc Help &amp; Steps</button>
+        <button id="btn-layout-menu" class="btn btn-secondary" title="Customize workspace layout: swap Inspector Left/Right, move KPI bar Top/Bottom, resize panels, or reorder cards">⊞ Layout</button>
         <button id="btn-privacy" class="btn btn-secondary" title="Data storage, privacy & sensitive info notice">🔒 Privacy</button>
         <button id="btn-undo" class="btn btn-secondary" title="Undo last change (Ctrl+Z)" disabled>↶ Undo</button>
         <select id="theme-select" class="input-compact" title="Switch colour theme">
@@ -120,11 +121,12 @@
               <label class="toggle-chip"><input type="checkbox" id="ga-opt-heatmap" checked /> Heatmap</label>
               <label class="toggle-chip"><input type="checkbox" id="ga-opt-dims" checked /> Dimensions &amp; EL</label>
               <label class="toggle-chip"><input type="checkbox" id="ga-opt-busbars" checked /> Busbars (W/m)</label>
+              <button id="ga-sync-library" class="btn btn-sm btn-primary" title="Pull latest rated losses, fixed losses, sub-components & typical compartment heights from the Device, Fuse & Starter Library into all matching compartments">🔄 Sync from Library</button>
               <button id="ga-add-spare-col" class="btn btn-sm btn-secondary">+ Spare Col</button>
               <button id="ga-export-svg" class="btn btn-sm btn-secondary">Export SVG</button>
             </div>
             <div class="toolbar-group">
-              <span class="toolbar-hint" style="margin-right:6px;">Scroll to zoom · Drag background to pan</span>
+              <span class="toolbar-hint" style="margin-right:6px;">Ctrl+Click multi-select · Scroll zoom · Drag pan</span>
               <div class="zoom-controls" title="Zoom GA (Mouse Wheel or Buttons)">
                 <button id="ga-zoom-out" class="btn btn-sm btn-secondary" title="Zoom Out">−</button>
                 <span id="ga-zoom-pct" class="zoom-pct">100%</span>
@@ -163,6 +165,9 @@
         </div>
       </section>
 
+      <!-- Draggable Splitter Handle for Resizing Main Stage / Inspector -->
+      <div id="workspace-splitter" class="workspace-splitter" title="Drag to resize Main Stage &amp; Inspector panels"></div>
+
       <!-- Right Context Inspector (Slide-over Drawer on Mobile) -->
       <div id="mobile-inspector-backdrop" class="mobile-backdrop"></div>
       <aside class="inspector-panel" id="inspector-panel">
@@ -187,7 +192,7 @@
         <button id="btn-privacy-footer" class="footer-link">Read full data &amp; storage notice</button>
       </div>
       <div class="footer-right">
-        <span id="update-status" class="update-status">v3.9.0 · Up to date</span>
+        <span id="update-status" class="update-status">v4.0.0 · Up to date</span>
       </div>
     </footer>
 
@@ -195,16 +200,16 @@
     <div id="print-report" class="print-only"></div>
   </div>
 
-  <script src="./js/physics.js?v=3.9.0"></script>
-  <script src="./js/catalog.js?v=3.9.0"></script>
-  <script src="./js/state.js?v=3.9.0"></script>
-  <script src="./js/sld.js?v=3.9.0"></script>
-  <script src="./js/ga.js?v=3.9.0"></script>
-  <script src="./js/explain.js?v=3.9.0"></script>
-  <script src="./js/help.js?v=3.9.0"></script>
-  <script src="./js/report.js?v=3.9.0"></script>
-  <script src="./js/xlsx-template-data.js?v=3.9.0"></script>
-  <script src="./js/xlsx-export.js?v=3.9.0"></script>
-  <script src="./js/app.js?v=3.9.0"></script>
+  <script src="./js/physics.js?v=4.0.0"></script>
+  <script src="./js/catalog.js?v=4.0.0"></script>
+  <script src="./js/state.js?v=4.0.0"></script>
+  <script src="./js/sld.js?v=4.0.0"></script>
+  <script src="./js/ga.js?v=4.0.0"></script>
+  <script src="./js/explain.js?v=4.0.0"></script>
+  <script src="./js/help.js?v=4.0.0"></script>
+  <script src="./js/report.js?v=4.0.0"></script>
+  <script src="./js/xlsx-template-data.js?v=4.0.0"></script>
+  <script src="./js/xlsx-export.js?v=4.0.0"></script>
+  <script src="./js/app.js?v=4.0.0"></script>
 </body>
 </html>

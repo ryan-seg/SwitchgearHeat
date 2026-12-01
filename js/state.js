@@ -1233,13 +1233,18 @@ window.SGState = (function () {
         if ((tpl.id === 'fuse-250' || tpl.id === 'fuse-400') && existing.category === 'Fuse-Switch') {
           Object.assign(existing, window.SGCatalog.cloneTemplate(tpl));
         } else {
-          // Backfill structured sorting & datasheet evidence metadata on older saved libraries
+          // Backfill structured sorting, height evidence & update legacy dead datasheet URLs
           if (!existing.manufacturer) existing.manufacturer = tpl.manufacturer || 'Generic IEC';
           if (!existing.modelSeries) existing.modelSeries = tpl.modelSeries || '';
           if (existing.sizeValue == null && tpl.sizeValue != null) existing.sizeValue = tpl.sizeValue;
           if (!existing.sizeLabel && tpl.sizeLabel) existing.sizeLabel = tpl.sizeLabel;
           if (!existing.sourceRef && tpl.sourceRef) existing.sourceRef = tpl.sourceRef;
-          if (existing.sourceUrl === undefined && tpl.sourceUrl) existing.sourceUrl = tpl.sourceUrl;
+          if (!existing.heightRef && tpl.heightRef) existing.heightRef = tpl.heightRef;
+          const isLegacyDeadUrl =
+            !existing.sourceUrl ||
+            /webstore\.iec\.ch\/en\/publication\/(59761|59854|60559|29909|62019)/.test(existing.sourceUrl) ||
+            /bus-ele-ds-10164-nh-fuse-links-500vac\.pdf/.test(existing.sourceUrl);
+          if (isLegacyDeadUrl && tpl.sourceUrl) existing.sourceUrl = tpl.sourceUrl;
           if (tpl.category === 'Spare / Placeholder' && (existing.category === 'Spare Space' || existing.category === 'Placeholder' || existing.category === 'Chamber / Aux')) {
             existing.category = tpl.category;
           }

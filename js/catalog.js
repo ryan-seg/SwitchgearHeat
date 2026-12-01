@@ -9,13 +9,58 @@ window.SGCatalog = (function () {
   'use strict';
 
   const SOURCE_URLS = {
-    eatonNH: 'https://www.eaton.com/content/dam/eaton/products/electrical-circuit-protection/fuses/data-sheets/bus-ele-ds-10164-nh-fuse-links-500vac.pdf',
-    iec60947_2: 'https://webstore.iec.ch/en/publication/59761',
-    iec60898_1: 'https://webstore.iec.ch/en/publication/59854',
-    iec60947_4_1: 'https://webstore.iec.ch/en/publication/60559',
-    iec61800_9: 'https://webstore.iec.ch/en/publication/29909',
-    iec61439_1: 'https://webstore.iec.ch/en/publication/62019',
+    eatonNH: 'https://www.eaton.com/gb/en-gb/catalog/electrical-circuit-protection/nh-fuse-links.html',
+    iec60947_2: 'https://webstore.iec.ch/en/publication/89874',
+    iec60898_1: 'https://webstore.iec.ch/en/publication/21972',
+    iec60947_4_1: 'https://webstore.iec.ch/en/publication/81571',
+    iec61800_9: 'https://webstore.iec.ch/en/publication/75172',
+    iec61439_1: 'https://webstore.iec.ch/en/publication/63351',
+    abbMns: 'https://new.abb.com/low-voltage/products/system-pro-e-power-and-mns/mns',
+    schneiderOkken: 'https://www.se.com/uk/en/product-range/61108-okken/',
   };
+
+  /**
+   * Typical LV Switchgear Compartment Height Reference Guide (IEC 61439-2 Form 3b/4b, DIN 43660)
+   * Based on ABB MNS 3.0 (1E = 25 mm, 72E = 1800 mm usable in 2200 mm cubicle)
+   * and Schneider Electric Okken / PrismaSeT (50 mm modular pitch).
+   */
+  const COMPARTMENT_HEIGHT_GUIDE = [
+    { type: 'MCB / RCBO / Small 1P–3P Feeder (≤63 A)', heightMm: '150 – 200 mm', moduleSpec: '6E – 8E (ABB MNS 3.0) · 3M – 4M (Okken)', basis: 'DIN 43660 25 mm grid / Form 3b–4b DIN rail drawer' },
+    { type: 'HRC Fuse-Switch NH000 / NH00 / NH0 (≤160 A)', heightMm: '160 – 250 mm', moduleSpec: '8E – 10E (ABB MNS 3.0) · 4M – 5M (Okken)', basis: 'Eaton NH fuse-switch disconnector + cable bend space' },
+    { type: 'HRC Fuse-Switch NH1 / NH2 (200 – 400 A)', heightMm: '280 – 350 mm', moduleSpec: '12E – 14E (ABB MNS 3.0) · 6M – 7M (Okken)', basis: 'NH1/NH2 knife-blade clearances + Form 4b shroud' },
+    { type: 'HRC Fuse-Switch NH3 / NH4 (500 – 1250 A)', heightMm: '400 – 600 mm', moduleSpec: '16E – 24E (ABB MNS 3.0) · 8M – 12M (Okken)', basis: 'High-current copper riser & arc/thermal clearance' },
+    { type: 'MCCB Feeder (100 – 250 A / 400 – 630 A)', heightMm: '220 – 300 mm / 350 – 450 mm', moduleSpec: '8E – 12E / 14E – 18E (ABB MNS 3.0)', basis: 'IEC 60947-2 rotary handle + phase barriers & lug zone' },
+    { type: 'DOL Starter (0.75 – 15 kW / 18.5 – 55 kW)', heightMm: '180 – 220 mm / 250 – 350 mm', moduleSpec: '8E / 10E – 14E (ABB MNS 3.0)', basis: 'MPCB + AC-3 Contactor + Overload + control terminal rail' },
+    { type: 'Star-Delta / Soft Starter (15 – 110 kW)', heightMm: '300 – 500 mm', moduleSpec: '12E – 20E (ABB MNS 3.0) · 6M – 10M (Okken)', basis: '3-contactor bank or thyristor heatsink + top/bottom airflow' },
+    { type: 'Variable Speed Drive (VSD 4 – 45 kW / 55 – 250 kW)', heightMm: '350 – 650 mm / 700 – 1320 mm', moduleSpec: '14E – 26E / 28E – 52E (ABB MNS 3.0)', basis: 'IGBT heatsink + mandatory 100–200 mm top/bottom cooling plenum' },
+    { type: 'Drawout ACB Incomer / Coupler (800 – 4000 A)', heightMm: '700 – 950 mm', moduleSpec: '28E – 38E (ABB MNS 3.0) · 14M – 19M (Okken)', basis: 'Drawout cassette, arc chute vent zone & rear busbar stabs' },
+  ];
+
+  function getTypicalHeightEvidence(tpl) {
+    const h = Number(tpl.defaultHeightMm) || 200;
+    const eUnits = Math.max(4, Math.round(h / 25));
+    const mUnits = Math.max(2, Math.round(h / 50));
+    const cat = String(tpl.category || '').toLowerCase();
+    if (cat.includes('acb') || tpl.role === 'incomer' || tpl.role === 'bus_coupler' || tpl.role === 'interconnector') {
+      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · Drawout ACB cassette + arc chute clearance (IEC 61439-2)`;
+    }
+    if (cat.includes('vsd') || cat.includes('inverter')) {
+      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · Drive chassis + ≥100mm top/bottom cooling plenum`;
+    }
+    if (cat.includes('hrc') || cat.includes('fuse')) {
+      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · DIN 43660 NH fuse-switch + Form 4b cable box`;
+    }
+    if (cat.includes('starter') || cat.includes('dol')) {
+      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · DIN 43660 Form 3b/4b motor starter drawer`;
+    }
+    if (cat.includes('mccb')) {
+      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · IEC 60947-2 MCCB + phase barrier & lug clearance`;
+    }
+    if (cat.includes('spare')) {
+      return `Modular spare compartment (${eUnits}E = ${eUnits * 25}mm on DIN 43660 25mm grid)`;
+    }
+    return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · DIN 43660 / IEC 61439-2 Form 3b–4b`;
+  }
 
   const BUSBAR_PRESETS = [
     {
@@ -843,7 +888,9 @@ window.SGCatalog = (function () {
     });
   }
 
-  const DEFAULT_DEVICE_TEMPLATES = sortDeviceLibrary(RAW_DEVICE_TEMPLATES);
+  const DEFAULT_DEVICE_TEMPLATES = sortDeviceLibrary(
+    RAW_DEVICE_TEMPLATES.map((t) => Object.assign({}, t, { heightRef: t.heightRef || getTypicalHeightEvidence(t) }))
+  );
 
   function cloneTemplate(tpl) {
     return JSON.parse(JSON.stringify(tpl));
@@ -851,6 +898,8 @@ window.SGCatalog = (function () {
 
   return {
     SOURCE_URLS,
+    COMPARTMENT_HEIGHT_GUIDE,
+    getTypicalHeightEvidence,
     BUSBAR_PRESETS,
     DEFAULT_DEVICE_TEMPLATES,
     sortDeviceLibrary,

@@ -2289,3 +2289,138 @@ input[type="number"] {
     margin: 0;
   }
 }
+
+/* =========================================================================
+   v4.0.0: CLICKABLE WARNINGS, MULTI-SELECT, RESIZABLE SPLITTER & LAYOUT
+   ========================================================================= */
+.warn-chip-clickable {
+  cursor: pointer;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--text-0);
+  font-family: inherit;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+.warn-chip-clickable:hover {
+  background: rgba(245, 158, 11, 0.28);
+  border-color: var(--warm);
+  transform: translateY(-1px);
+}
+.warn-fix-cue {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--warm);
+  color: #0b1120;
+  font-weight: 800;
+  font-size: 10px;
+}
+@keyframes fixPulse {
+  0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.85); }
+  50% { box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.35); }
+  100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+}
+.fix-pulse {
+  animation: fixPulse 0.9s ease-in-out 2;
+  border-color: var(--warm) !important;
+}
+
+/* Multi-Selected SVG Elements (Ctrl+Click) */
+.multi-selected-el rect,
+.multi-selected-el .tier-box,
+.multi-selected-el .col-box {
+  stroke: #38bdf8 !important;
+  stroke-width: 2.5px !important;
+  stroke-dasharray: 5 3 !important;
+  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.55));
+}
+
+/* Resizable Workspace Splitter & Swappable Layout */
+.workspace {
+  --inspector-w: 380px;
+}
+.workspace .inspector-panel {
+  width: var(--inspector-w, 380px) !important;
+  flex: 0 0 var(--inspector-w, 380px) !important;
+  min-width: 260px;
+  max-width: 680px;
+}
+.workspace .main-stage {
+  order: 1;
+}
+.workspace .workspace-splitter {
+  order: 2;
+}
+.workspace .inspector-panel {
+  order: 3;
+}
+.workspace.layout-inspector-left .inspector-panel {
+  order: 1;
+  border-left: none;
+  border-right: 1px solid var(--border);
+}
+.workspace.layout-inspector-left .workspace-splitter {
+  order: 2;
+}
+.workspace.layout-inspector-left .main-stage {
+  order: 3;
+}
+.workspace-splitter {
+  width: 6px;
+  flex: 0 0 6px;
+  cursor: col-resize;
+  background: var(--border);
+  transition: background 0.15s;
+  z-index: 20;
+}
+.workspace-splitter:hover,
+.workspace-splitter.dragging {
+  background: var(--accent);
+}
+.app-shell.layout-summary-bottom .topbar {
+  order: 1;
+}
+.app-shell.layout-summary-bottom .summary-strip {
+  order: 3;
+  border-bottom: none;
+  border-top: 1px solid var(--border);
+}
+.app-shell.layout-summary-bottom .workspace,
+.app-shell.layout-summary-bottom .simple-workspace {
+  order: 2;
+}
+.app-shell.layout-summary-bottom .app-footer {
+  order: 4;
+}
+
+/* Section Card Rearrange Controls (visible when Layout Edit Mode enabled) */
+.card-reorder-controls {
+  display: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border);
+}
+.app-shell.layout-edit-mode .card-reorder-controls {
+  display: flex;
+}
+.card-drag-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-right: auto;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+@media (max-width: 960px) {
+  .workspace,
+  .workspace.layout-inspector-left {
+    grid-template-columns: 1fr !important;
+  }
+  .workspace-splitter {
+    display: none;
+  }
+}
