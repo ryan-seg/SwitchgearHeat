@@ -1239,7 +1239,7 @@ window.SGState = (function () {
           if (existing.sizeValue == null && tpl.sizeValue != null) existing.sizeValue = tpl.sizeValue;
           if (!existing.sizeLabel && tpl.sizeLabel) existing.sizeLabel = tpl.sizeLabel;
           if (!existing.sourceRef && tpl.sourceRef) existing.sourceRef = tpl.sourceRef;
-          if (!existing.heightRef && tpl.heightRef) existing.heightRef = tpl.heightRef;
+          if (tpl.heightRef) existing.heightRef = tpl.heightRef;
           const isLegacyDeadUrl =
             !existing.sourceUrl ||
             /webstore\.iec\.ch\/en\/publication\/(59761|59854|60559|29909|62019)/.test(existing.sourceUrl) ||

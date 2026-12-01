@@ -15,51 +15,57 @@ window.SGCatalog = (function () {
     iec60947_4_1: 'https://webstore.iec.ch/en/publication/81571',
     iec61800_9: 'https://webstore.iec.ch/en/publication/75172',
     iec61439_1: 'https://webstore.iec.ch/en/publication/63351',
-    abbMns: 'https://new.abb.com/low-voltage/products/system-pro-e-power-and-mns/mns',
-    schneiderOkken: 'https://www.se.com/uk/en/product-range/61108-okken/',
+    powellUk: 'https://www.powellind.com/products/low-voltage-switchgear',
+    actemiumUk: 'https://www.actemium.co.uk/',
   };
 
   /**
-   * Typical LV Switchgear Compartment Height Reference Guide (IEC 61439-2 Form 3b/4b, DIN 43660)
-   * Based on ABB MNS 3.0 (1E = 25 mm, 72E = 1800 mm usable in 2200 mm cubicle)
-   * and Schneider Electric Okken / PrismaSeT (50 mm modular pitch).
+   * Typical UK Form 4 Type 7 LV Switchboard Compartment Heights (BS EN 61439-2 / BEAMA)
+   * Representative of UK industrial panel builders (Powell UK PowlCentre, Actemium UK / Twyver).
+   * Note: Form 4 Type 7 requires an individual metallic-segregated terminal & integral cable glanding chamber
+   * per functional unit; fuse-switches are routinely stepped up 1 frame size for thermal derating (e.g. 125A fuse in 160A compartment).
    */
   const COMPARTMENT_HEIGHT_GUIDE = [
-    { type: 'MCB / RCBO / Small 1P–3P Feeder (≤63 A)', heightMm: '150 – 200 mm', moduleSpec: '6E – 8E (ABB MNS 3.0) · 3M – 4M (Okken)', basis: 'DIN 43660 25 mm grid / Form 3b–4b DIN rail drawer' },
-    { type: 'HRC Fuse-Switch NH000 / NH00 / NH0 (≤160 A)', heightMm: '160 – 250 mm', moduleSpec: '8E – 10E (ABB MNS 3.0) · 4M – 5M (Okken)', basis: 'Eaton NH fuse-switch disconnector + cable bend space' },
-    { type: 'HRC Fuse-Switch NH1 / NH2 (200 – 400 A)', heightMm: '280 – 350 mm', moduleSpec: '12E – 14E (ABB MNS 3.0) · 6M – 7M (Okken)', basis: 'NH1/NH2 knife-blade clearances + Form 4b shroud' },
-    { type: 'HRC Fuse-Switch NH3 / NH4 (500 – 1250 A)', heightMm: '400 – 600 mm', moduleSpec: '16E – 24E (ABB MNS 3.0) · 8M – 12M (Okken)', basis: 'High-current copper riser & arc/thermal clearance' },
-    { type: 'MCCB Feeder (100 – 250 A / 400 – 630 A)', heightMm: '220 – 300 mm / 350 – 450 mm', moduleSpec: '8E – 12E / 14E – 18E (ABB MNS 3.0)', basis: 'IEC 60947-2 rotary handle + phase barriers & lug zone' },
-    { type: 'DOL Starter (0.75 – 15 kW / 18.5 – 55 kW)', heightMm: '180 – 220 mm / 250 – 350 mm', moduleSpec: '8E / 10E – 14E (ABB MNS 3.0)', basis: 'MPCB + AC-3 Contactor + Overload + control terminal rail' },
-    { type: 'Star-Delta / Soft Starter (15 – 110 kW)', heightMm: '300 – 500 mm', moduleSpec: '12E – 20E (ABB MNS 3.0) · 6M – 10M (Okken)', basis: '3-contactor bank or thyristor heatsink + top/bottom airflow' },
-    { type: 'Variable Speed Drive (VSD 4 – 45 kW / 55 – 250 kW)', heightMm: '350 – 650 mm / 700 – 1320 mm', moduleSpec: '14E – 26E / 28E – 52E (ABB MNS 3.0)', basis: 'IGBT heatsink + mandatory 100–200 mm top/bottom cooling plenum' },
-    { type: 'Drawout ACB Incomer / Coupler (800 – 4000 A)', heightMm: '700 – 950 mm', moduleSpec: '28E – 38E (ABB MNS 3.0) · 14M – 19M (Okken)', basis: 'Drawout cassette, arc chute vent zone & rear busbar stabs' },
+    { type: 'MCB / RCBO / Small 1P–3P Feeder (≤63 A)', heightMm: '200 mm', moduleSpec: '100A Frame · Form 4 Type 7 (Integral Gland Box)', basis: 'BS EN 61439-2 Form 4 Type 7 (Powell / Actemium) — DIN module + dedicated glanding zone' },
+    { type: 'HRC Fuse-Switch 16 – 63 A (NH000 / NH0 / NH02)', heightMm: '200 – 250 mm', moduleSpec: 'Fitted in 100A / 160A Frame (Thermal Derating)', basis: 'Form 4 Type 7: upsized 1 frame for enclosed heat dissipation + individual cable box' },
+    { type: 'HRC Fuse-Switch 80 – 125 A (NH00 / NH02)', heightMm: '300 mm', moduleSpec: '125A Fuse in 160A / 200A Compartment', basis: 'UK Form 4 Type 7 practice (Powell / Actemium): 125A fuse housed in 160A frame for heat' },
+    { type: 'HRC Fuse-Switch 160 A (NH00 / NH02)', heightMm: '350 mm', moduleSpec: '160A Fuse in 250A Compartment', basis: 'Form 4 Type 7 thermal upsizing + 70–120 mm² cable bending & glanding clearance' },
+    { type: 'HRC Fuse-Switch 200 – 250 A (NH1 / NH02)', heightMm: '400 mm', moduleSpec: '250A Fuse in 315A / 400A Compartment', basis: 'Form 4 Type 7 segregated rear/side cable chamber + thermal air gap' },
+    { type: 'HRC Fuse-Switch 315 – 400 A (NH2)', heightMm: '450 mm', moduleSpec: '400A Frame (or 630A Thermal Frame)', basis: 'Form 4 Type 7 heavy copper risers + segregated gland plate' },
+    { type: 'HRC Fuse-Switch 500 – 800 A (NH3 / NH4)', heightMm: '550 – 650 mm', moduleSpec: '630A – 800A Heavy Frame', basis: 'Form 4 Type 7 multi-core cable termination box + high-current thermal clearance' },
+    { type: 'HRC Fuse-Switch 1000 – 1250 A (NH4)', heightMm: '700 – 750 mm', moduleSpec: '1250A Incomer / Heavy Feeder Cubicle', basis: 'Form 4 Type 7 full-width compartment + laminated copper busbar risers' },
+    { type: 'MCCB Feeder (100 – 250 A / 400 – 630 A)', heightMm: '250 – 350 mm / 400 – 500 mm', moduleSpec: 'Form 4 Type 7 Modular Drawer / Fixed', basis: 'BS EN 61439-2 Form 4 Type 7 + IEC 60947-2 rotary handle & phase barriers' },
+    { type: 'DOL Starter (0.75 – 15 kW / 18.5 – 55 kW)', heightMm: '200 – 250 mm / 300 – 400 mm', moduleSpec: 'Form 4 Type 7 MCC Tier (150/200/300/400mm)', basis: 'Powell / Actemium MCC drawer: MPCB + Contactor + Overload + control terminals' },
+    { type: 'Star-Delta / Soft Starter (15 – 110 kW)', heightMm: '350 – 550 mm', moduleSpec: 'Form 4 Type 7 MCC Tier', basis: '3-contactor bank or thyristor heatsink + Form 4 Type 7 top/bottom ventilation' },
+    { type: 'Variable Speed Drive (VSD 4 – 45 kW / 55 – 250 kW)', heightMm: '400 – 700 mm / 750 – 1350 mm', moduleSpec: 'Form 4 Type 7 Ventilated Drive Cubicle', basis: 'IGBT heatsink + mandatory 150–200 mm top/bottom cooling plenum & fan duct' },
+    { type: 'Drawout ACB Incomer / Coupler (800 – 4000 A)', heightMm: '750 – 950 mm', moduleSpec: 'Full-Width 800–1000 mm Cubicle', basis: 'BS EN 61439-2 Form 4 Type 7: drawout cassette, arc chute vent & rear stabs' },
   ];
 
   function getTypicalHeightEvidence(tpl) {
-    const h = Number(tpl.defaultHeightMm) || 200;
-    const eUnits = Math.max(4, Math.round(h / 25));
-    const mUnits = Math.max(2, Math.round(h / 50));
+    const h = Number(tpl.defaultHeightMm) || 250;
+    const amps = Number(tpl.ratedCurrentA) || 0;
     const cat = String(tpl.category || '').toLowerCase();
     if (cat.includes('acb') || tpl.role === 'incomer' || tpl.role === 'bus_coupler' || tpl.role === 'interconnector') {
-      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · Drawout ACB cassette + arc chute clearance (IEC 61439-2)`;
+      return `Form 4 Type 7 (${h}mm) · Drawout ACB cassette + arc chute vent & rear stabs (Powell / Actemium)`;
     }
     if (cat.includes('vsd') || cat.includes('inverter')) {
-      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · Drive chassis + ≥100mm top/bottom cooling plenum`;
+      return `Form 4 Type 7 (${h}mm) · VSD chassis + ≥150mm top/bottom cooling plenum (BS EN 61439-2)`;
     }
     if (cat.includes('hrc') || cat.includes('fuse')) {
-      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · DIN 43660 NH fuse-switch + Form 4b cable box`;
+      const upsizedFrame =
+        amps <= 63 ? '100A' : amps <= 125 ? '160A' : amps <= 160 ? '250A' : amps <= 250 ? '400A' : amps <= 400 ? '630A' : `${amps}A`;
+      return `Form 4 Type 7 (${h}mm) · ${amps}A fuse in ${upsizedFrame} thermal-upsized compartment + integral gland box`;
     }
     if (cat.includes('starter') || cat.includes('dol')) {
-      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · DIN 43660 Form 3b/4b motor starter drawer`;
+      return `Form 4 Type 7 MCC (${h}mm) · Contactor + overload + segregated Type 7 cable box (Powell / Actemium)`;
     }
     if (cat.includes('mccb')) {
-      return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · IEC 60947-2 MCCB + phase barrier & lug clearance`;
+      return `Form 4 Type 7 (${h}mm) · IEC 60947-2 MCCB + dedicated Type 7 cable termination chamber`;
     }
     if (cat.includes('spare')) {
-      return `Modular spare compartment (${eUnits}E = ${eUnits * 25}mm on DIN 43660 25mm grid)`;
+      return `Form 4 Type 7 modular spare compartment (${h}mm)`;
     }
-    return `ABB MNS 3.0 ~${eUnits}E (${eUnits * 25}mm) / Okken ~${mUnits}M · DIN 43660 / IEC 61439-2 Form 3b–4b`;
+    return `Form 4 Type 7 (${h}mm) · BS EN 61439-2 / BEAMA segregated compartment + integral gland plate`;
   }
 
   const BUSBAR_PRESETS = [
@@ -596,38 +602,38 @@ window.SGCatalog = (function () {
       { id: 'hrc-16-000', part: '16NHG000B',  size: 'NH000', amps: 16,   wLink: 2.3,   wBase: 1.5,  h: 160 },
       { id: 'hrc-16',     part: '16NHG0B',    size: 'NH0',   amps: 16,   wLink: 3.0,   wBase: 1.5,  h: 180 },
       { id: 'hrc-20',     part: '20NHG000B',  size: 'NH000', amps: 20,   wLink: 2.6,   wBase: 1.8,  h: 160 },
-      { id: 'hrc-20-0',   part: '20NHG0B',    size: 'NH0',   amps: 20,   wLink: 3.5,   wBase: 1.8,  h: 180 },
-      { id: 'hrc-25',     part: '25NHG000B',  size: 'NH000', amps: 25,   wLink: 3.1,   wBase: 2.1,  h: 160 },
-      { id: 'hrc-32',     part: '32NHG000B',  size: 'NH000', amps: 32,   wLink: 3.4,   wBase: 2.4,  h: 160 },
-      { id: 'hrc-32-0',   part: '32NHG0B',    size: 'NH0',   amps: 32,   wLink: 4.8,   wBase: 2.4,  h: 180 },
-      { id: 'hrc-35',     part: '35NHG000B',  size: 'NH000', amps: 35,   wLink: 3.6,   wBase: 2.7,  h: 160 },
-      { id: 'hrc-40',     part: '40NHG000B',  size: 'NH000', amps: 40,   wLink: 3.9,   wBase: 3.0,  h: 180 },
-      { id: 'hrc-40-02',  part: '40NHG02B',   size: 'NH02',  amps: 40,   wLink: 5.0,   wBase: 3.0,  h: 220 },
-      { id: 'hrc-50',     part: '50NHG000B',  size: 'NH000', amps: 50,   wLink: 4.2,   wBase: 3.6,  h: 180 },
-      { id: 'hrc-63',     part: '63NHG000B',  size: 'NH000', amps: 63,   wLink: 4.6,   wBase: 4.5,  h: 180 },
-      { id: 'hrc-63-02',  part: '63NHG02B',   size: 'NH02',  amps: 63,   wLink: 5.5,   wBase: 4.5,  h: 220 },
-      { id: 'hrc-80',     part: '80NHG000B',  size: 'NH000', amps: 80,   wLink: 6.1,   wBase: 6.0,  h: 200 },
-      { id: 'hrc-80-02',  part: '80NHG02B',   size: 'NH02',  amps: 80,   wLink: 7.1,   wBase: 6.0,  h: 220 },
-      { id: 'hrc-100',    part: '100NHG000B', size: 'NH000', amps: 100,  wLink: 7.4,   wBase: 7.5,  h: 200 },
-      { id: 'hrc-125',    part: '125NHG00B',  size: 'NH00',  amps: 125,  wLink: 8.8,   wBase: 9.0,  h: 220 },
-      { id: 'hrc-125-02', part: '125NHG02B',  size: 'NH02',  amps: 125,  wLink: 12.0,  wBase: 9.0,  h: 240 },
-      { id: 'hrc-160',    part: '160NHG00B',  size: 'NH00',  amps: 160,  wLink: 10.0,  wBase: 12.0, h: 240 },
-      { id: 'hrc-160-02', part: '160NHG02B',  size: 'NH02',  amps: 160,  wLink: 12.3,  wBase: 12.0, h: 260 },
-      { id: 'hrc-200',    part: '200NHG1B',   size: 'NH1',   amps: 200,  wLink: 15.5,  wBase: 15.0, h: 280 },
-      { id: 'hrc-224',    part: '224NHG1B',   size: 'NH1',   amps: 224,  wLink: 17.5,  wBase: 16.5, h: 280 },
-      { id: 'fuse-250',   part: '250NHG1B',   size: 'NH1',   amps: 250,  wLink: 19.0,  wBase: 18.0, h: 300 },
-      { id: 'hrc-250-02', part: '250NHG02B',  size: 'NH02',  amps: 250,  wLink: 20.0,  wBase: 18.0, h: 300 },
-      { id: 'hrc-300',    part: '300NHG2B',   size: 'NH2',   amps: 300,  wLink: 22.5,  wBase: 20.0, h: 320 },
-      { id: 'hrc-315',    part: '315NHG2B',   size: 'NH2',   amps: 315,  wLink: 24.0,  wBase: 21.0, h: 320 },
-      { id: 'hrc-355',    part: '355NHG2B',   size: 'NH2',   amps: 355,  wLink: 27.0,  wBase: 23.0, h: 340 },
-      { id: 'fuse-400',   part: '400NHG2B',   size: 'NH2',   amps: 400,  wLink: 30.0,  wBase: 25.0, h: 350 },
-      { id: 'hrc-425',    part: '425NHG3B',   size: 'NH3',   amps: 425,  wLink: 33.0,  wBase: 27.0, h: 380 },
-      { id: 'hrc-500',    part: '500NHG3B',   size: 'NH3',   amps: 500,  wLink: 38.0,  wBase: 30.0, h: 400 },
-      { id: 'hrc-630',    part: '630NHG3B',   size: 'NH3',   amps: 630,  wLink: 47.0,  wBase: 36.0, h: 420 },
-      { id: 'hrc-710',    part: '710NHG4G',   size: 'NH4',   amps: 710,  wLink: 58.0,  wBase: 42.0, h: 480 },
-      { id: 'hrc-800',    part: '800NHG4G',   size: 'NH4',   amps: 800,  wLink: 68.0,  wBase: 48.0, h: 500 },
-      { id: 'hrc-1000',   part: '1000NHG4G',  size: 'NH4',   amps: 1000, wLink: 80.0,  wBase: 60.0, h: 550 },
-      { id: 'hrc-1250',   part: '1250NHG4G',  size: 'NH4',   amps: 1250, wLink: 108.0, wBase: 75.0, h: 600 },
+      { id: 'hrc-20-0',   part: '20NHG0B',    size: 'NH0',   amps: 20,   wLink: 3.5,   wBase: 1.8,  h: 200 },
+      { id: 'hrc-25',     part: '25NHG000B',  size: 'NH000', amps: 25,   wLink: 3.1,   wBase: 2.1,  h: 200 },
+      { id: 'hrc-32',     part: '32NHG000B',  size: 'NH000', amps: 32,   wLink: 3.4,   wBase: 2.4,  h: 200 },
+      { id: 'hrc-32-0',   part: '32NHG0B',    size: 'NH0',   amps: 32,   wLink: 4.8,   wBase: 2.4,  h: 200 },
+      { id: 'hrc-35',     part: '35NHG000B',  size: 'NH000', amps: 35,   wLink: 3.6,   wBase: 2.7,  h: 200 },
+      { id: 'hrc-40',     part: '40NHG000B',  size: 'NH000', amps: 40,   wLink: 3.9,   wBase: 3.0,  h: 200 },
+      { id: 'hrc-40-02',  part: '40NHG02B',   size: 'NH02',  amps: 40,   wLink: 5.0,   wBase: 3.0,  h: 250 },
+      { id: 'hrc-50',     part: '50NHG000B',  size: 'NH000', amps: 50,   wLink: 4.2,   wBase: 3.6,  h: 250 },
+      { id: 'hrc-63',     part: '63NHG000B',  size: 'NH000', amps: 63,   wLink: 4.6,   wBase: 4.5,  h: 250 },
+      { id: 'hrc-63-02',  part: '63NHG02B',   size: 'NH02',  amps: 63,   wLink: 5.5,   wBase: 4.5,  h: 250 },
+      { id: 'hrc-80',     part: '80NHG000B',  size: 'NH000', amps: 80,   wLink: 6.1,   wBase: 6.0,  h: 300 },
+      { id: 'hrc-80-02',  part: '80NHG02B',   size: 'NH02',  amps: 80,   wLink: 7.1,   wBase: 6.0,  h: 300 },
+      { id: 'hrc-100',    part: '100NHG000B', size: 'NH000', amps: 100,  wLink: 7.4,   wBase: 7.5,  h: 300 },
+      { id: 'hrc-125',    part: '125NHG00B',  size: 'NH00',  amps: 125,  wLink: 8.8,   wBase: 9.0,  h: 300 },
+      { id: 'hrc-125-02', part: '125NHG02B',  size: 'NH02',  amps: 125,  wLink: 12.0,  wBase: 9.0,  h: 300 },
+      { id: 'hrc-160',    part: '160NHG00B',  size: 'NH00',  amps: 160,  wLink: 10.0,  wBase: 12.0, h: 350 },
+      { id: 'hrc-160-02', part: '160NHG02B',  size: 'NH02',  amps: 160,  wLink: 12.3,  wBase: 12.0, h: 350 },
+      { id: 'hrc-200',    part: '200NHG1B',   size: 'NH1',   amps: 200,  wLink: 15.5,  wBase: 15.0, h: 400 },
+      { id: 'hrc-224',    part: '224NHG1B',   size: 'NH1',   amps: 224,  wLink: 17.5,  wBase: 16.5, h: 400 },
+      { id: 'fuse-250',   part: '250NHG1B',   size: 'NH1',   amps: 250,  wLink: 19.0,  wBase: 18.0, h: 400 },
+      { id: 'hrc-250-02', part: '250NHG02B',  size: 'NH02',  amps: 250,  wLink: 20.0,  wBase: 18.0, h: 400 },
+      { id: 'hrc-300',    part: '300NHG2B',   size: 'NH2',   amps: 300,  wLink: 22.5,  wBase: 20.0, h: 450 },
+      { id: 'hrc-315',    part: '315NHG2B',   size: 'NH2',   amps: 315,  wLink: 24.0,  wBase: 21.0, h: 450 },
+      { id: 'hrc-355',    part: '355NHG2B',   size: 'NH2',   amps: 355,  wLink: 27.0,  wBase: 23.0, h: 450 },
+      { id: 'fuse-400',   part: '400NHG2B',   size: 'NH2',   amps: 400,  wLink: 30.0,  wBase: 25.0, h: 450 },
+      { id: 'hrc-425',    part: '425NHG3B',   size: 'NH3',   amps: 425,  wLink: 33.0,  wBase: 27.0, h: 500 },
+      { id: 'hrc-500',    part: '500NHG3B',   size: 'NH3',   amps: 500,  wLink: 38.0,  wBase: 30.0, h: 550 },
+      { id: 'hrc-630',    part: '630NHG3B',   size: 'NH3',   amps: 630,  wLink: 47.0,  wBase: 36.0, h: 550 },
+      { id: 'hrc-710',    part: '710NHG4G',   size: 'NH4',   amps: 710,  wLink: 58.0,  wBase: 42.0, h: 600 },
+      { id: 'hrc-800',    part: '800NHG4G',   size: 'NH4',   amps: 800,  wLink: 68.0,  wBase: 48.0, h: 650 },
+      { id: 'hrc-1000',   part: '1000NHG4G',  size: 'NH4',   amps: 1000, wLink: 80.0,  wBase: 60.0, h: 700 },
+      { id: 'hrc-1250',   part: '1250NHG4G',  size: 'NH4',   amps: 1250, wLink: 108.0, wBase: 75.0, h: 750 },
     ].map((f) => {
       const links3P = Math.round(f.wLink * 3 * 10) / 10;
       const totalPn = Math.round((links3P + f.wBase) * 10) / 10;

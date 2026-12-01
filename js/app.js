@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '4.0.0';
+  const APP_VERSION = '4.1.0';
 
   function loadInitialProject() {
     try {
@@ -116,6 +116,42 @@
       const orig = triggerBtn.textContent;
       triggerBtn.textContent = updatedCount > 0 ? `✓ Synced ${updatedCount} items` : 'No matching templates';
       setTimeout(() => { triggerBtn.textContent = orig; }, 2200);
+    }
+    return updatedCount;
+  }
+
+  function resetDevicesToSuggestedDefaults(triggerBtn) {
+    pushUndo();
+    project.deviceLibrary = window.SGCatalog.DEFAULT_DEVICE_TEMPLATES.map((t) => window.SGCatalog.cloneTemplate(t));
+    const lib = project.deviceLibrary;
+    let updatedCount = 0;
+    project.columns.forEach((col) => {
+      (col.tiers || []).forEach((tier) => {
+        if (!tier.templateId) return;
+        const tpl = lib.find((x) => x.id === tier.templateId);
+        if (!tpl) return;
+        tier.category = tpl.category;
+        tier.ratedCurrentA = Number(tpl.ratedCurrentA) || tier.ratedCurrentA;
+        tier.ratedLossW = Number(tpl.ratedLossW) || 0;
+        tier.fixedLossW = Number(tpl.fixedLossW) || 0;
+        tier.lossModel = tpl.lossModel || 'quadratic';
+        tier.heightMm = Number(tpl.defaultHeightMm) || 250;
+        if (tpl.subComponents) {
+          tier.subComponents = JSON.parse(JSON.stringify(tpl.subComponents));
+        } else {
+          delete tier.subComponents;
+        }
+        if (tpl.sourceRef) tier.sourceRef = tpl.sourceRef;
+        if (tpl.sourceUrl) tier.sourceUrl = tpl.sourceUrl;
+        updatedCount += 1;
+      });
+    });
+    renderAll();
+    const liveBtn = triggerBtn && triggerBtn.id ? document.getElementById(triggerBtn.id) : triggerBtn;
+    if (liveBtn) {
+      const orig = liveBtn.textContent;
+      liveBtn.textContent = `✓ Reset Library & ${updatedCount} items`;
+      setTimeout(() => { liveBtn.textContent = orig; }, 2400);
     }
     return updatedCount;
   }
@@ -2549,21 +2585,25 @@
     el.innerHTML = `
       <div class="card">
         <h3>
-          Typical LV Switchgear Compartment Heights &amp; Modular Standards Guide
+          Typical UK Form 4 Type 7 Compartment Heights &amp; Thermal Derating Guide (BS EN 61439-2 / BEAMA)
           <div class="action-row">
-            <a href="${esc(srcUrls.abbMns || 'https://new.abb.com')}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary" style="text-decoration:none;">ABB MNS 3.0 (25mm E-Grid) ↗</a>
-            <a href="${esc(srcUrls.schneiderOkken || 'https://www.se.com')}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary" style="text-decoration:none;">Schneider Okken (50mm Pitch) ↗</a>
-            <button id="lib-push-heights-btn" class="btn btn-sm btn-primary" title="Sync all matching compartments on your active board with the latest losses & typical heights from this library">🔄 Sync Board from Library</button>
+            <a href="${esc(srcUrls.powellUk || 'https://www.powellind.com/products/low-voltage-switchgear')}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary" style="text-decoration:none;">Powell LV Switchgear ↗</a>
+            <a href="${esc(srcUrls.actemiumUk || 'https://www.actemium.co.uk/')}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-secondary" style="text-decoration:none;">Actemium UK ↗</a>
+            <button id="lib-push-heights-btn" class="btn btn-sm btn-primary" title="Sync all matching compartments on your active board with your current library losses & heights">🔄 Sync Board from Library</button>
+            <button id="lib-reset-defaults-btn" class="btn btn-sm btn-secondary" title="Return all library entries AND matching board compartments back to initially suggested Form 4 Type 7 heights, losses & specs (Undoable via Ctrl+Z)">↺ Reset All to Suggested Defaults</button>
           </div>
         </h3>
+        <div class="notice-box" style="margin-bottom:8px;font-size:11.5px;">
+          <strong>Form 4 Type 7 Busbar &amp; Thermal Derating Note:</strong> Under BS EN 61439-2 / BEAMA Form 4 Type 7 (e.g. Powell PowlCentre, Actemium UK), every functional unit has its own metallic-segregated terminal &amp; integral cable glanding chamber. Fuses are routinely housed one frame larger for heat dissipation (e.g. <strong>125A fuse in 160A / 300 mm compartment</strong>, <strong>160A fuse in 250A / 350 mm compartment</strong>), which directly governs stacked column heights and Vertical/Horizontal Busbar lengths.
+        </div>
         <div style="overflow-x:auto;">
           <table class="data-table" style="font-size:11.5px;">
             <thead>
               <tr>
                 <th>Device / Functional Unit Type</th>
-                <th>Typical Compartment Height</th>
-                <th>Modular Grid Equivalent</th>
-                <th>Standards &amp; Manufacturer Evidence</th>
+                <th>Form 4 Type 7 Height</th>
+                <th>Thermal-Upsized Frame / Module</th>
+                <th>UK Panel-Builder Basis &amp; Evidence</th>
               </tr>
             </thead>
             <tbody>
@@ -2659,6 +2699,10 @@
     const pushLibBtn = document.getElementById('lib-push-heights-btn');
     if (pushLibBtn) {
       pushLibBtn.addEventListener('click', () => syncTiersFromLibrary(null, pushLibBtn));
+    }
+    const resetDefBtn = document.getElementById('lib-reset-defaults-btn');
+    if (resetDefBtn) {
+      resetDefBtn.addEventListener('click', () => resetDevicesToSuggestedDefaults(resetDefBtn));
     }
 
     document.getElementById('lib-search').addEventListener('input', (e) => {
@@ -4154,6 +4198,10 @@
     const gaSyncBtn = document.getElementById('ga-sync-library');
     if (gaSyncBtn) {
       gaSyncBtn.addEventListener('click', () => syncTiersFromLibrary(null, gaSyncBtn));
+    }
+    const gaResetBtn = document.getElementById('ga-reset-defaults');
+    if (gaResetBtn) {
+      gaResetBtn.addEventListener('click', () => resetDevicesToSuggestedDefaults(gaResetBtn));
     }
     document.getElementById('ga-add-spare-col').addEventListener('click', () => addNewColumn('spare'));
     document.getElementById('ga-export-svg').addEventListener('click', () => {

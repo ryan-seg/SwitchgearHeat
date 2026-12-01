@@ -1,5 +1,5 @@
 {
-  "version": "4.0.0",
+  "version": "4.1.0",
   "released": "2026-12-01",
-  "notes": "Clickable Engineering Check warnings (jump directly to fix), GA Sync from Library (losses & heights), Typical Compartment Height Guide with DIN 43660 / ABB MNS 3.0 / Okken evidence, fixed live datasheet URLs, Ctrl+Click multi-select bulk editing, and resizable/rearrangeable workspace layout."
+  "notes": "Updated typical compartment heights & evidence for UK Form 4 Type 7 switchboards (BS EN 61439-2 / BEAMA · Powell / Actemium) with thermal-upsized fuse compartments (e.g. 125A fuse in 160A / 300mm frame), plus 1-click Reset All Devices to Suggested Defaults button on GA & Device Library."
 }
