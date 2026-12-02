@@ -1142,7 +1142,7 @@ window.SGPhysics = (function () {
 
     // --- NEW: Tier-by-Tier Simple Mode (Rules-of-Thumb Board Assessment + Live SLD/GA!) ---
     if (sm.inputStyle !== 'counts' && Array.isArray(sm.tierGrid) && sm.tierGrid.length > 0) {
-      const nRows = Math.max(1, Math.min(8, Number(sm.tierRows) || 6));
+      const nRows = Math.max(1, Math.min(10, Number(sm.tierRows) || 6));
       let fCount = 1;
       let incCount = 1;
       const tempCols = sm.tierGrid.map((gCol, cIdx) => {
@@ -1151,14 +1151,22 @@ window.SGPhysics = (function () {
         let hasFeeder = false;
         for (let tIdx = 0; tIdx < nRows; tIdx++) {
           const tplId = (gCol.tiers && gCol.tiers[tIdx]) || '';
-          if (!tplId) continue;
-          const tpl = lib.find((t) => t.id === tplId);
-          if (!tpl) continue;
-          const cellRole = (gCol.roles && gCol.roles[tIdx]) || tpl.role || 'feeder';
+          const tpl = tplId ? lib.find((t) => t.id === tplId) : null;
+          const hasCustom = !tpl && gCol.customNames && gCol.customNames[tIdx];
+          if (!tpl && !hasCustom) continue;
+          const cellRole = (gCol.roles && gCol.roles[tIdx]) || (tpl && tpl.role) || 'feeder';
           const cellStatus = (gCol.statuses && gCol.statuses[tIdx]) || 'active';
-          const cellHeight = (gCol.heights && Number(gCol.heights[tIdx])) || tpl.defaultHeightMm || 250;
-          const cellRatedA = (gCol.ratedAmps && Number(gCol.ratedAmps[tIdx])) || tpl.ratedCurrentA;
-          const cellKw = (gCol.loadKws && Number(gCol.loadKws[tIdx])) || tpl.defaultKw || 0;
+          const cellHeight = (gCol.heights && Number(gCol.heights[tIdx])) || (tpl && tpl.defaultHeightMm) || 250;
+          const cellRatedA = (gCol.ratedAmps && Number(gCol.ratedAmps[tIdx])) || (tpl && tpl.ratedCurrentA) || 100;
+          const cellKw = (gCol.loadKws && Number(gCol.loadKws[tIdx])) || (tpl && tpl.defaultKw) || 0;
+          const cellCat = (gCol.customCats && gCol.customCats[tIdx]) || (tpl && tpl.category) || 'Feeder';
+          const cellName = (gCol.customNames && gCol.customNames[tIdx]) || (tpl && tpl.name) || 'Custom Circuit';
+          const cellRatedW = (gCol.ratedLosses && gCol.ratedLosses[tIdx] !== '' && gCol.ratedLosses[tIdx] != null) ? Number(gCol.ratedLosses[tIdx]) : (tpl ? Number(tpl.ratedLossW || 0) : 0);
+          const cellFixedW = (gCol.fixedLosses && gCol.fixedLosses[tIdx] !== '' && gCol.fixedLosses[tIdx] != null) ? Number(gCol.fixedLosses[tIdx]) : (tpl ? Number(tpl.fixedLossW || 0) : 0);
+          const cellLossModel = (gCol.lossModels && gCol.lossModels[tIdx]) || (tpl && tpl.lossModel) || 'quadratic';
+          const cellSubComps = (gCol.subComps && gCol.subComps[tIdx])
+            ? JSON.parse(JSON.stringify(gCol.subComps[tIdx]))
+            : (tpl && tpl.subComponents ? JSON.parse(JSON.stringify(tpl.subComponents)) : null);
           const isInc = cellRole === 'incomer';
           const isIc = cellRole === 'interconnector';
           const isCpl = cellRole === 'bus_coupler';
@@ -1173,13 +1181,13 @@ window.SGPhysics = (function () {
             ? 'BC-1'
             : isSp
             ? `SP-${cIdx + 1}0${tIdx + 1}`
-            : tpl.category === 'VSD / Inverter'
+            : cellCat === 'VSD / Inverter'
             ? `VSD-${(cIdx + 1) * 100 + tIdx + 1}`
             : cellKw
             ? `M-${(cIdx + 1) * 100 + tIdx + 1}`
             : `F-${(cIdx + 1) * 100 + fCount++}`;
 
-          const cellPhase = (gCol.phases && gCol.phases[tIdx]) || tpl.phases || '3P';
+          const cellPhase = (gCol.phases && gCol.phases[tIdx]) || (tpl && tpl.phases) || '3P';
           const rawLoad = gCol.loads && gCol.loads[tIdx];
           const hasManualAmps = !isInc && !isIc && !isCpl && !isSp && rawLoad !== '' && rawLoad != null && Number.isFinite(Number(rawLoad));
 
@@ -1187,25 +1195,26 @@ window.SGPhysics = (function () {
             id: `sm-${cIdx}-${tIdx}`,
             gridCol: cIdx,
             gridTier: tIdx,
-            templateId: tpl.id,
+            templateId: tpl ? tpl.id : '',
             tag,
-            description: tpl.name,
+            description: cellName,
             role: cellRole,
-            category: tpl.category,
-            frameSize: tpl.frameSize || tpl.modelSeries || '',
+            category: cellCat,
+            frameSize: (tpl && (tpl.frameSize || tpl.modelSeries)) || '',
             status: cellStatus,
             heightMm: cellHeight,
             ratedCurrentA: cellRatedA,
-            ratedLossW: tpl.ratedLossW,
-            fixedLossW: tpl.fixedLossW || 0,
-            subComponents: tpl.subComponents ? JSON.parse(JSON.stringify(tpl.subComponents)) : null,
+            ratedLossW: cellRatedW,
+            fixedLossW: cellFixedW,
+            lossModel: cellLossModel,
+            subComponents: cellSubComps,
             phases: cellPhase,
-            templatePoles: tpl.phases === '1P' ? 1 : tpl.phases === '2P' ? 2 : 3,
+            templatePoles: (tpl && tpl.phases === '1P') ? 1 : (tpl && tpl.phases === '2P') ? 2 : 3,
             loadInputMode: hasManualAmps ? 'amps' : (cellKw ? 'kw' : 'amps'),
             loadKw: cellKw,
             operatingCurrentA: hasManualAmps ? Math.max(0, Number(rawLoad)) : Math.round(cellRatedA * loadPct),
-            powerFactor: tpl.category === 'VSD / Inverter' ? 0.95 : 0.86,
-            efficiency: tpl.category === 'VSD / Inverter' ? 0.94 : 0.93,
+            powerFactor: cellCat === 'VSD / Inverter' ? 0.95 : 0.86,
+            efficiency: cellCat === 'VSD / Inverter' ? 0.94 : 0.93,
             loadFactor: hasManualAmps ? 1.0 : (cellKw ? loadPct : 1.0),
             incomerState: 'closed',
             couplerState: 'open',
@@ -1219,7 +1228,9 @@ window.SGPhysics = (function () {
           id: `sm-col-${cIdx}`,
           name: gCol.name || `COL-0${cIdx + 1}`,
           widthMm: Number(gCol.widthMm) || 800,
-          verticalBusbar: hasIc ? Object.assign({}, hbbSpec, { label: 'Interconnector Riser' }) : hasFeeder ? Object.assign({}, vbbSpec) : null,
+          verticalBusbar: gCol.vbbSpec
+            ? JSON.parse(JSON.stringify(gCol.vbbSpec))
+            : (hasIc ? Object.assign({}, hbbSpec, { label: 'Interconnector Riser' }) : hasFeeder ? Object.assign({}, vbbSpec) : null),
           tiers,
         };
       });

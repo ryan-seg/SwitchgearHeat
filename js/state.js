@@ -984,7 +984,7 @@ window.SGState = (function () {
     sm.rdf = Number(cfg.diversityFactorRDF != null ? cfg.diversityFactorRDF : 0.9);
     sm.futureGrowthPct = Number(cfg.globalFutureGrowthPct != null ? cfg.globalFutureGrowthPct : 15);
 
-    const srcCols = (project.columns || []).slice(0, 8);
+    const srcCols = (project.columns || []).slice(0, 12);
     let maxTiers = 4;
     let dolCount = 0;
     let vsdCount = 0;
@@ -995,16 +995,23 @@ window.SGState = (function () {
     let icN1 = sm.n1TransferA || 850;
 
     const newGrid = srcCols.map((col, cIdx) => {
-      const tiers = ['', '', '', '', '', ''];
-      const loads = ['', '', '', '', '', ''];
-      const phases = ['', '', '', '', '', ''];
-      const roles = ['', '', '', '', '', ''];
-      const statuses = ['', '', '', '', '', ''];
-      const heights = ['', '', '', '', '', ''];
-      const ratedAmps = ['', '', '', '', '', ''];
-      const loadKws = ['', '', '', '', '', ''];
-      const colTiers = (col.tiers || []).slice(0, 6);
-      if (colTiers.length > maxTiers) maxTiers = Math.min(6, colTiers.length);
+      const colTiers = (col.tiers || []).slice(0, 10);
+      const slotCount = Math.max(6, colTiers.length);
+      if (colTiers.length > maxTiers) maxTiers = Math.min(10, colTiers.length);
+      const tiers = Array(slotCount).fill('');
+      const loads = Array(slotCount).fill('');
+      const phases = Array(slotCount).fill('');
+      const roles = Array(slotCount).fill('');
+      const statuses = Array(slotCount).fill('');
+      const heights = Array(slotCount).fill('');
+      const ratedAmps = Array(slotCount).fill('');
+      const loadKws = Array(slotCount).fill('');
+      const ratedLosses = Array(slotCount).fill('');
+      const fixedLosses = Array(slotCount).fill('');
+      const lossModels = Array(slotCount).fill('');
+      const subComps = Array(slotCount).fill(null);
+      const customNames = Array(slotCount).fill('');
+      const customCats = Array(slotCount).fill('');
 
       colTiers.forEach((tier, tIdx) => {
         tiers[tIdx] = tier.templateId || '';
@@ -1014,6 +1021,12 @@ window.SGState = (function () {
         heights[tIdx] = Number(tier.heightMm) || 250;
         ratedAmps[tIdx] = Number(tier.ratedCurrentA) || 0;
         loadKws[tIdx] = Number(tier.loadKw || tier.motorKW || 0);
+        ratedLosses[tIdx] = Number(tier.ratedLossW || 0);
+        fixedLosses[tIdx] = Number(tier.fixedLossW || 0);
+        lossModels[tIdx] = tier.lossModel || '';
+        subComps[tIdx] = tier.subComponents ? JSON.parse(JSON.stringify(tier.subComponents)) : null;
+        customNames[tIdx] = tier.description || tier.tag || '';
+        customCats[tIdx] = tier.category || '';
         if (tier.role === 'incomer') {
           incCount += 1;
         } else if (tier.role === 'bus_coupler') {
@@ -1035,6 +1048,7 @@ window.SGState = (function () {
       return {
         name: col.name || `COL-0${cIdx + 1}`,
         widthMm: Number(col.widthMm) || 800,
+        vbbSpec: col.verticalBusbar ? JSON.parse(JSON.stringify(col.verticalBusbar)) : null,
         tiers,
         loads,
         phases,
@@ -1043,11 +1057,17 @@ window.SGState = (function () {
         heights,
         ratedAmps,
         loadKws,
+        ratedLosses,
+        fixedLosses,
+        lossModels,
+        subComps,
+        customNames,
+        customCats,
       };
     });
 
     sm.inputStyle = 'tier_grid';
-    sm.tierRows = Math.max(4, Math.min(6, maxTiers));
+    sm.tierRows = Math.max(4, Math.min(10, maxTiers));
     sm.tierGrid = newGrid.length >= 2 ? newGrid : createDefaultSimpleTierGrid();
     sm.columnCount = sm.tierGrid.length;
     sm.dolCount = dolCount;

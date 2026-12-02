@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '4.2.0';
+  const APP_VERSION = '4.2.1';
 
   function loadInitialProject() {
     try {
@@ -3488,9 +3488,13 @@
     const sm = project.simpleMode;
     const sim = window.SGPhysics.evaluateSimpleMode(project);
     const act = sim.active;
+    const detEval = window.SGPhysics.evaluateSwitchgear(project, project.activeScenario);
+    const detKW = detEval && detEval.totals ? detEval.totals.grandTotalKW : act.totalKW;
+    const kwDiff = Math.abs(detKW - act.totalKW);
+    const showSyncAlert = kwDiff > 0.03;
     const rv = window.SGPhysics.calcRoomVentilation(project.room, act.totalKW, project.config.hvacSafetyMarginPct);
     const isTierGrid = sm.inputStyle !== 'counts';
-    const nRows = Math.max(3, Math.min(6, Number(sm.tierRows) || 6));
+    const nRows = Math.max(3, Math.min(10, Number(sm.tierRows) || 6));
 
     const bbPresets = window.SGCatalog.BUSBAR_PRESETS.filter((p) => !p.id.startsWith('bb-v'));
     const dolTemplates = project.deviceLibrary.filter((t) => t.category === 'DOL Starter' || t.category === 'Star-Delta Starter' || t.category === 'Soft Starter');
@@ -3518,6 +3522,17 @@
                 <button class="btn btn-sm ${!isTierGrid ? 'btn-primary' : 'btn-secondary'}" data-sm-style="counts">Quick Counts</button>
               </div>
             </h3>
+            ${
+              showSyncAlert
+                ? `<div class="notice-box" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 10px;margin-bottom:8px;border-left:3px solid var(--warm);background:rgba(245,158,11,0.12);font-size:11.5px;">
+                    <div>
+                      <strong>⚠ Simple Mode (${act.totalKW.toFixed(3)} kW) differs from Detailed Mode (${detKW.toFixed(3)} kW):</strong>
+                      <span style="color:var(--text-1);margin-left:4px;">${sm.calcBasis === 'conservative' ? 'Conservative 90°C screening is active (higher than IEC Detailed).' : 'Simple Mode has not yet pulled your latest Detailed Mode circuits/loads.'}</span>
+                    </div>
+                    <button id="sm-sync-banner-btn" class="btn btn-sm btn-primary">↻ Pull Latest from Detailed</button>
+                  </div>`
+                : ''
+            }
             ${
               isTierGrid
                 ? `<div class="notice-box" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 10px;margin-bottom:10px;font-size:11.5px;">
@@ -3901,13 +3916,15 @@
     });
 
     const syncDetBtn = document.getElementById('sm-sync-from-det');
-    if (syncDetBtn) {
-      syncDetBtn.addEventListener('click', () => {
-        pushUndo();
-        window.SGState.syncDetailedToSimple(project);
-        renderAll();
-      });
-    }
+    const doPullFromDetailed = () => {
+      pushUndo();
+      window.SGState.syncDetailedToSimple(project);
+      project.simpleMode.calcBasis = 'iec';
+      renderAll();
+    };
+    if (syncDetBtn) syncDetBtn.addEventListener('click', doPullFromDetailed);
+    const syncBannerBtn = document.getElementById('sm-sync-banner-btn');
+    if (syncBannerBtn) syncBannerBtn.addEventListener('click', doPullFromDetailed);
     const smHelpBtn = document.getElementById('sm-open-help');
     if (smHelpBtn) smHelpBtn.addEventListener('click', openCalcHelpModal);
     ws.querySelectorAll('[data-sm-help]').forEach((el) => el.addEventListener('click', openCalcHelpModal));

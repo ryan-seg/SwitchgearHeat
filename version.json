@@ -1,5 +1,5 @@
 {
-  "version": "4.2.0",
+  "version": "4.2.1",
   "released": "2026-12-02",
-  "notes": "Fixed Simple Mode Pull from Detailed load/incomer/status/geometry alignment so Simple Mode matches Detailed Mode accurately, and added freely modifiable 3-sheet Simplified Audit Excel (.xlsx) export with Kirchhoff tapering explanation, editable GA with unique busbar refs, busbar heat breakdown, and Devices/DOL/VSD formula breakdown."
+  "notes": "Preserved VSD lossModel, custom tier losses/sub-components, per-column VBB specs, and 12x10 grid capacity on Simple Mode Pull from Detailed, plus added a live Detailed vs Simple sync status banner."
 }
