@@ -1154,12 +1154,17 @@ window.SGPhysics = (function () {
           if (!tplId) continue;
           const tpl = lib.find((t) => t.id === tplId);
           if (!tpl) continue;
-          const isInc = tpl.role === 'incomer';
-          const isIc = tpl.role === 'interconnector';
-          const isCpl = tpl.role === 'bus_coupler';
-          const isSp = tpl.role === 'spacer';
+          const cellRole = (gCol.roles && gCol.roles[tIdx]) || tpl.role || 'feeder';
+          const cellStatus = (gCol.statuses && gCol.statuses[tIdx]) || 'active';
+          const cellHeight = (gCol.heights && Number(gCol.heights[tIdx])) || tpl.defaultHeightMm || 250;
+          const cellRatedA = (gCol.ratedAmps && Number(gCol.ratedAmps[tIdx])) || tpl.ratedCurrentA;
+          const cellKw = (gCol.loadKws && Number(gCol.loadKws[tIdx])) || tpl.defaultKw || 0;
+          const isInc = cellRole === 'incomer';
+          const isIc = cellRole === 'interconnector';
+          const isCpl = cellRole === 'bus_coupler';
+          const isSp = cellRole === 'spacer';
           if (isIc) hasIc = true;
-          if (tpl.role === 'feeder') hasFeeder = true;
+          if (cellRole === 'feeder') hasFeeder = true;
           const tag = isInc
             ? `INC-${String.fromCharCode(64 + incCount++)}`
             : isIc
@@ -1170,7 +1175,7 @@ window.SGPhysics = (function () {
             ? `SP-${cIdx + 1}0${tIdx + 1}`
             : tpl.category === 'VSD / Inverter'
             ? `VSD-${(cIdx + 1) * 100 + tIdx + 1}`
-            : tpl.defaultKw
+            : cellKw
             ? `M-${(cIdx + 1) * 100 + tIdx + 1}`
             : `F-${(cIdx + 1) * 100 + fCount++}`;
 
@@ -1185,23 +1190,23 @@ window.SGPhysics = (function () {
             templateId: tpl.id,
             tag,
             description: tpl.name,
-            role: tpl.role || 'feeder',
+            role: cellRole,
             category: tpl.category,
             frameSize: tpl.frameSize || tpl.modelSeries || '',
-            status: 'active',
-            heightMm: tpl.defaultHeightMm || 250,
-            ratedCurrentA: tpl.ratedCurrentA,
+            status: cellStatus,
+            heightMm: cellHeight,
+            ratedCurrentA: cellRatedA,
             ratedLossW: tpl.ratedLossW,
             fixedLossW: tpl.fixedLossW || 0,
             subComponents: tpl.subComponents ? JSON.parse(JSON.stringify(tpl.subComponents)) : null,
             phases: cellPhase,
             templatePoles: tpl.phases === '1P' ? 1 : tpl.phases === '2P' ? 2 : 3,
-            loadInputMode: hasManualAmps ? 'amps' : (tpl.defaultKw ? 'kw' : 'amps'),
-            loadKw: tpl.defaultKw || 0,
-            operatingCurrentA: hasManualAmps ? Math.max(0, Number(rawLoad)) : Math.round(tpl.ratedCurrentA * loadPct),
+            loadInputMode: hasManualAmps ? 'amps' : (cellKw ? 'kw' : 'amps'),
+            loadKw: cellKw,
+            operatingCurrentA: hasManualAmps ? Math.max(0, Number(rawLoad)) : Math.round(cellRatedA * loadPct),
             powerFactor: tpl.category === 'VSD / Inverter' ? 0.95 : 0.86,
             efficiency: tpl.category === 'VSD / Inverter' ? 0.94 : 0.93,
-            loadFactor: hasManualAmps ? 1.0 : (tpl.defaultKw ? loadPct : 1.0),
+            loadFactor: hasManualAmps ? 1.0 : (cellKw ? loadPct : 1.0),
             incomerState: 'closed',
             couplerState: 'open',
             normalTransferCurrentA: 0,
@@ -1213,7 +1218,7 @@ window.SGPhysics = (function () {
         return {
           id: `sm-col-${cIdx}`,
           name: gCol.name || `COL-0${cIdx + 1}`,
-          widthMm: 800,
+          widthMm: Number(gCol.widthMm) || 800,
           verticalBusbar: hasIc ? Object.assign({}, hbbSpec, { label: 'Interconnector Riser' }) : hasFeeder ? Object.assign({}, vbbSpec) : null,
           tiers,
         };

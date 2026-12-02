@@ -697,8 +697,557 @@ window.SGXlsxExport = (function () {
     return bytes.length;
   }
 
+  // =========================================================================
+  // SIMPLIFIED EDITABLE AUDIT WORKBOOK (.xlsx) — 3 FREELY MODIFIABLE SHEETS
+  //  1. 1_GA_&_Kirchhoff_Map       (Kirchhoff explanation + modifiable GA with unique busbar refs)
+  //  2. 2_Busbar_Heat_Breakdown    (Unique HBB & VBB refs, I_op, R_ac, live 3*I^2*R*L formulas)
+  //  3. 3_Devices_DOL_VSD_Breakdown (Formulas first -> every device, DOL & VSD live formula -> totals)
+  // =========================================================================
+  function xmlEsc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function colToLetter(colIdx1) {
+    let n = colIdx1;
+    let s = '';
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  }
+
+  function makeSheetXml(rowsMap, colWidths, merges, rowHeights) {
+    let colsXml = '<cols>';
+    colWidths.forEach((w, i) => {
+      colsXml += `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`;
+    });
+    colsXml += '</cols>';
+
+    const rowNums = Array.from(rowsMap.keys()).sort((a, b) => a - b);
+    let sheetData = '<sheetData>';
+    rowNums.forEach((rNum) => {
+      const cells = rowsMap.get(rNum);
+      cells.sort((a, b) => a.c - b.c);
+      const ht = rowHeights && rowHeights.get(rNum);
+      sheetData += `<row r="${rNum}"${ht ? ` ht="${ht}" customHeight="1"` : ''}>`;
+      cells.forEach((cell) => {
+        const ref = `${colToLetter(cell.c)}${rNum}`;
+        const sAttr = cell.s != null ? ` s="${cell.s}"` : '';
+        if (cell.f) {
+          sheetData += `<c r="${ref}"${sAttr}><f>${xmlEsc(cell.f)}</f></c>`;
+        } else if (typeof cell.v === 'number' && Number.isFinite(cell.v)) {
+          sheetData += `<c r="${ref}"${sAttr}><v>${cell.v}</v></c>`;
+        } else {
+          sheetData += `<c r="${ref}" t="inlineStr"${sAttr}><is><t>${xmlEsc(cell.v != null ? cell.v : '')}</t></is></c>`;
+        }
+      });
+      sheetData += '</row>';
+    });
+    sheetData += '</sheetData>';
+
+    let mergeXml = '';
+    if (merges && merges.length) {
+      mergeXml = `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`;
+    }
+
+    return (
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<worksheet xmlns="${NS_MAIN}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+      `<sheetViews><sheetView workbookViewId="0"/></sheetViews>` +
+      `<sheetFormatPr defaultRowHeight="19"/>` +
+      colsXml +
+      sheetData +
+      mergeXml +
+      `<pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/>` +
+      `</worksheet>`
+    );
+  }
+
+  function buildSimplifiedStylesXml() {
+    // Style indices (cellXfs):
+    // 0: default | 1: title navy white bold | 2: section bar slate bold | 3: table header dark bold
+    // 4: text normal bordered | 5: text bold bordered | 6: blue input text | 7: blue input num (0.00)
+    // 8: num 1-dec (0.0) | 9: num 2-dec (0.00) | 10: num 3-dec (0.000) | 11: num int (#,##0)
+    // 12: total row bold shaded (text) | 13: total row bold shaded (0.0 W) | 14: total row bold shaded (0.000 kW)
+    // 15: note/info box (soft sky) | 16: HBB amber bar | 17: GA tier header | 18: GA tier body | 19: blue input int
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="${NS_MAIN}">
+  <numFmts count="4">
+    <numFmt numFmtId="164" formatCode="#,##0.0"/>
+    <numFmt numFmtId="165" formatCode="#,##0.00"/>
+    <numFmt numFmtId="166" formatCode="0.000"/>
+    <numFmt numFmtId="167" formatCode="0.000 &quot;kW&quot;"/>
+  </numFmts>
+  <fonts count="7">
+    <font><sz val="10"/><color rgb="FF1E293B"/><name val="Calibri"/></font>
+    <font><b/><sz val="13"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FF1D4ED8"/><name val="Calibri"/></font>
+    <font><sz val="9.5"/><color rgb="FF334155"/><name val="Calibri"/></font>
+    <font><b/><sz val="10.5"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="8">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFCBD5E1"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1E3A5F"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
+  </fills>
+  <borders count="3">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FF94A3B8"/></left>
+      <right style="thin"><color rgb="FF94A3B8"/></right>
+      <top style="thin"><color rgb="FF94A3B8"/></top>
+      <bottom style="thin"><color rgb="FF94A3B8"/></bottom>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FF0F172A"/></left>
+      <right style="thin"><color rgb="FF0F172A"/></right>
+      <top style="medium"><color rgb="FF0F172A"/></top>
+      <bottom style="double"><color rgb="FF0F172A"/></bottom>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="20">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="165" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="7" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="6" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="167" fontId="6" fillId="6" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="3" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  </cellXfs>
+</styleSheet>`;
+  }
+
+  function buildSimplifiedAuditXlsxBytes(project) {
+    const evalRes = window.SGPhysics.evaluateSwitchgear(project, project.activeScenario || 'normal');
+    const cfg = project.config || {};
+    const bb = project.mainBusbar || {};
+    const hr = evalRes.hbbRes;
+    const t = evalRes.totals;
+    const cols = project.columns || [];
+    const devLib = project.deviceLibrary || window.SGCatalog.DEFAULT_DEVICE_TEMPLATES || [];
+    const marginDec = Number(cfg.hvacSafetyMarginPct || 0) / 100;
+    const jointR_uOhm = Number(cfg.boltedJointResistanceMicroOhm || 15);
+    const mat = hr && hr.material ? hr.material : window.SGPhysics.MATERIALS.cu_100;
+
+    // Assign unique busbar references to every HBB span and VBB segment
+    const hbbSegs = (evalRes.hbbSegments || []).map((s, idx) =>
+      Object.assign({}, s, { busRef: `HBB-${String(idx + 1).padStart(2, '0')}` })
+    );
+    const vbbByColTier = new Map();
+    const vbbSegs = (evalRes.vbbSegments || []).map((s, idx) => {
+      const cr = evalRes.columns && evalRes.columns[s.colIndex];
+      const vRac = cr && cr.vbbRes ? cr.vbbRes.rAcT_uOhmPerM : hr.rAcT_uOhmPerM;
+      const busRef = `VBB-C${s.colIndex + 1}-${idx + 1}`;
+      vbbByColTier.set(`${s.colIndex}:${s.toLabel}`, busRef);
+      return Object.assign({}, s, { busRef, vRac });
+    });
+
+    function addCell(map, r, c, val, styleIdx, formula) {
+      if (!map.has(r)) map.set(r, []);
+      map.get(r).push(formula ? { c, f: formula, s: styleIdx } : { c, v: val, s: styleIdx });
+    }
+
+    // -------------------------------------------------------------------------
+    // SHEET 2: 2_Busbar_Heat_Breakdown (build first so we know exact total row!)
+    // -------------------------------------------------------------------------
+    const s2 = new Map();
+    const s2H = new Map();
+    const s2M = ['A1:J1', 'A2:J2', 'A4:J4', 'E8:J8', 'A11:J11'];
+    s2H.set(1, 28); s2H.set(2, 20); s2H.set(12, 26);
+    addCell(s2, 1, 1, `${project.meta.projectName || 'Switchboard'} — BUSBAR SECTION-BY-SECTION HEAT BREAKDOWN (HBB & VBB)`, 1);
+    addCell(s2, 2, 1, `Scenario: ${project.activeScenario || 'normal'} · Every busbar section matches its unique reference on Sheet 1 (1_GA_&_Kirchhoff_Map). Blue cells are freely editable.`, 15);
+    addCell(s2, 4, 1, 'A. EDITABLE BUSBAR ELECTRICAL PARAMETERS & RESISTANCE DERIVATION', 2);
+
+    const pRows = [
+      [5, 'Copper / Aluminium Resistivity ρ20 (Ω·mm²/m)', Number(mat.rho20 || 0.017241), 7, 'R_dc at 20°C (µΩ/m)', '=(B5/B8)*1000000', 9],
+      [6, 'Temperature Coefficient α20 (1/K)', Number(mat.alpha20 || 0.00393), 7, 'R_dc at Operating Temp T (µΩ/m)', '=(B5*(1+B6*(B7-20))/B8)*1000000', 9],
+      [7, 'Busbar Operating Temperature T (°C)', Number(hr.tempC || 70), 7, 'Main HBB R_ac at T (°C) (µΩ/m)', '=F6*B9', 9],
+      [8, 'Main HBB Cross-Sectional Area A (mm²/ph)', Number(hr.areaMm2 || 900), 19, 'Governing Formula: P_bus = 3 × I_seg² × (R_ac × 10⁻⁶) × L_seg   |   P_joint = 3 × I_seg² × (R_joint × 10⁻⁶)', null, 15],
+      [9, 'AC Skin & Proximity Factor (k_AC)', Number(hr.kAcUsed || 1.2), 7, '', null, 0],
+      [10, 'Bolted Splice Joint Resistance R_joint (µΩ/ph)', jointR_uOhm, 7, '', null, 0],
+    ];
+    pRows.forEach(([r, lblA, valB, stB, lblE, fF, stF]) => {
+      addCell(s2, r, 1, lblA, 5);
+      addCell(s2, r, 2, valB, stB);
+      if (r === 8) {
+        addCell(s2, r, 5, lblE, 15);
+      } else if (lblE) {
+        addCell(s2, r, 5, lblE, 5);
+        if (fF) addCell(s2, r, 6, null, stF, fF);
+      }
+    });
+
+    addCell(s2, 11, 1, 'B. UNIQUE BUSBAR SECTION BREAKDOWN (HORIZONTAL SPANS HBB-01..N & VERTICAL DROPPERS VBB-Cx-y)', 2);
+    ['Busbar Ref', 'Type', 'Location / Span', 'Length L (m)', 'Operating I_seg (A)', 'R_ac (µΩ/m)', '3-Phase W/m', 'Busbar Heat (W)', 'Splice Joint (W)', 'Section Total (W)'].forEach((h, i) => {
+      addCell(s2, 12, i + 1, h, 3);
+    });
+
+    let r2 = 13;
+    const s2FirstRow = r2;
+    hbbSegs.forEach((seg) => {
+      addCell(s2, r2, 1, seg.busRef, 5);
+      addCell(s2, r2, 2, 'Main HBB', 4);
+      addCell(s2, r2, 3, `${seg.fromColName} ${seg.direction === 'right' ? '→' : '←'} ${seg.toColName}`, 4);
+      addCell(s2, r2, 4, Number(seg.lengthM.toFixed(3)), 7);
+      addCell(s2, r2, 5, Number(seg.currentA.toFixed(1)), 7);
+      addCell(s2, r2, 6, null, 9, '=$F$7');
+      addCell(s2, r2, 7, null, 9, `=3*(E${r2}^2)*(F${r2}/1000000)`);
+      addCell(s2, r2, 8, null, 8, `=G${r2}*D${r2}`);
+      addCell(s2, r2, 9, null, 8, `=3*(E${r2}^2)*($B$10/1000000)`);
+      addCell(s2, r2, 10, null, 8, `=H${r2}+I${r2}`);
+      r2 += 1;
+    });
+    vbbSegs.forEach((seg) => {
+      addCell(s2, r2, 1, seg.busRef, 5);
+      addCell(s2, r2, 2, 'Vertical VBB', 4);
+      addCell(s2, r2, 3, `${seg.colName}: ${seg.fromLabel} → ${seg.toLabel}`, 4);
+      addCell(s2, r2, 4, Number(seg.lengthM.toFixed(3)), 7);
+      addCell(s2, r2, 5, Number(seg.currentA.toFixed(1)), 7);
+      addCell(s2, r2, 6, Number(seg.vRac.toFixed(2)), 7);
+      addCell(s2, r2, 7, null, 9, `=3*(E${r2}^2)*(F${r2}/1000000)`);
+      addCell(s2, r2, 8, null, 8, `=G${r2}*D${r2}`);
+      addCell(s2, r2, 9, 0, 8);
+      addCell(s2, r2, 10, null, 8, `=H${r2}+I${r2}`);
+      r2 += 1;
+    });
+    const s2LastDataRow = Math.max(s2FirstRow, r2 - 1);
+    if (r2 === s2FirstRow) {
+      addCell(s2, r2, 1, 'HBB-01', 4); addCell(s2, r2, 2, 'Main HBB', 4); addCell(s2, r2, 3, 'No active spans', 4);
+      for (let cc = 4; cc <= 10; cc++) addCell(s2, r2, cc, 0, 8);
+      r2 += 1;
+    }
+
+    const rHbbSub = r2;
+    addCell(s2, rHbbSub, 1, 'Subtotal — Main Horizontal Busbars (HBB)', 5);
+    addCell(s2, rHbbSub, 4, null, 9, `=SUMIF(B${s2FirstRow}:B${s2LastDataRow},"Main HBB",D${s2FirstRow}:D${s2LastDataRow})`);
+    addCell(s2, rHbbSub, 8, null, 8, `=SUMIF(B${s2FirstRow}:B${s2LastDataRow},"Main HBB",H${s2FirstRow}:H${s2LastDataRow})`);
+    addCell(s2, rHbbSub, 9, null, 8, `=SUM(I${s2FirstRow}:I${s2LastDataRow})`);
+    addCell(s2, rHbbSub, 10, null, 8, `=H${rHbbSub}+I${rHbbSub}`);
+    s2M.push(`A${rHbbSub}:C${rHbbSub}`);
+
+    const rVbbSub = rHbbSub + 1;
+    addCell(s2, rVbbSub, 1, 'Subtotal — Vertical Dropper Busbars (VBB)', 5);
+    addCell(s2, rVbbSub, 4, null, 9, `=SUMIF(B${s2FirstRow}:B${s2LastDataRow},"Vertical VBB",D${s2FirstRow}:D${s2LastDataRow})`);
+    addCell(s2, rVbbSub, 8, null, 8, `=SUMIF(B${s2FirstRow}:B${s2LastDataRow},"Vertical VBB",H${s2FirstRow}:H${s2LastDataRow})`);
+    addCell(s2, rVbbSub, 9, 0, 8);
+    addCell(s2, rVbbSub, 10, null, 8, `=H${rVbbSub}+I${rVbbSub}`);
+    s2M.push(`A${rVbbSub}:C${rVbbSub}`);
+
+    const s2TotalRow = rVbbSub + 1;
+    s2H.set(s2TotalRow, 24);
+    addCell(s2, s2TotalRow, 1, 'TOTAL BUSBARS & SPLICES (W / kW)', 12);
+    addCell(s2, s2TotalRow, 4, null, 13, `=SUM(D${s2FirstRow}:D${s2LastDataRow})`);
+    addCell(s2, s2TotalRow, 8, null, 13, `=SUM(H${s2FirstRow}:H${s2LastDataRow})`);
+    addCell(s2, s2TotalRow, 9, null, 13, `=SUM(I${s2FirstRow}:I${s2LastDataRow})`);
+    addCell(s2, s2TotalRow, 10, null, 13, `=SUM(J${s2FirstRow}:J${s2LastDataRow})`);
+    s2M.push(`A${s2TotalRow}:C${s2TotalRow}`);
+
+    const s2KwRow = s2TotalRow + 1;
+    addCell(s2, s2KwRow, 1, 'TOTAL BUSBARS & SPLICES (kW)', 12);
+    addCell(s2, s2KwRow, 10, null, 14, `=J${s2TotalRow}/1000`);
+    s2M.push(`A${s2KwRow}:I${s2KwRow}`);
+
+    // -------------------------------------------------------------------------
+    // SHEET 3: 3_Devices_DOL_VSD_Breakdown (Formulas First -> Devices -> Totals)
+    // -------------------------------------------------------------------------
+    const s3 = new Map();
+    const s3H = new Map();
+    const s3M = ['A1:O1', 'A2:O2', 'A4:O4', 'A5:O5', 'A6:O6', 'A7:O7', 'A9:O9'];
+    s3H.set(1, 28); s3H.set(2, 20); s3H.set(5, 22); s3H.set(6, 22); s3H.set(7, 20); s3H.set(10, 28);
+    addCell(s3, 1, 1, `${project.meta.projectName || 'Switchboard'} — PROTECTIVE DEVICES, DOL STARTERS & VSDs HEAT BREAKDOWN`, 1);
+    addCell(s3, 2, 1, `Scenario: ${project.activeScenario || 'normal'} · All device heat outputs are live Excel formulas driven by Operating Current I_op (A) and Rated Losses (blue cells editable).`, 15);
+    addCell(s3, 4, 1, 'A. GOVERNING DEVICE HEAT OUTPUT FORMULAS (IEC TR 60890 & IEC 61800-9-2)', 2);
+    addCell(s3, 5, 1, '1) Resistive Devices (Fuses, Breakers, Contactors, DOL / Star-Delta / Soft Starters):   P_op = P_fixed + P_var,rated × (Active Poles / Native Poles) × (I_op / I_n)²', 15);
+    addCell(s3, 6, 1, '2) Variable Speed Drives (VSDs / Inverters — IEC 61800-9-2 IGBT Model):   P_op = P_fixed + P_var,rated × [0.25 + 0.75 × (I_op / I_n)]', 15);
+    addCell(s3, 7, 1, '3) Total Circuit Heat = Device Heat Output (W) + Take-Off Tails, Termination Joints & Interconnector Cable (W)', 15);
+
+    addCell(s3, 9, 1, 'B. CIRCUIT-BY-CIRCUIT DEVICE, DOL STARTER & VSD HEAT OUTPUT SCHEDULE', 2);
+    [
+      'Column', 'Tag', 'Device / DOL Starter / VSD Description', 'Category', 'Active Poles', 'Native Poles',
+      'Rated In (A)', 'Operating I_op (A)', 'Fixed P_fix (W)', 'Rated Var P_var (W)', 'Loss Model',
+      'Scaling Factor', 'Device Heat (W)', 'Take-Off / Cable (W)', 'Total Circuit (W)'
+    ].forEach((h, i) => addCell(s3, 10, i + 1, h, 3));
+
+    const activeRows = (evalRes.deviceRows || []).filter((r) => r.isActive && r.role !== 'spacer');
+    let r3 = 11;
+    const s3FirstRow = r3;
+    activeRows.forEach((r) => {
+      let tier = {};
+      try { tier = cols[r.colIndex].tiers[r.tierIndex] || {}; } catch (e) {}
+      const tpl = devLib.find((x) => x.id === tier.templateId) || null;
+      const cLow = String(r.category || '').toLowerCase();
+      const dLow = String(r.description || '').toLowerCase();
+      const isVsd = cLow.includes('vsd') || cLow.includes('drive') || cLow.includes('inverter') || dLow.includes('vsd');
+      const isStarter = !isVsd && (cLow.includes('starter') || cLow.includes('motor') || dLow.includes('dol') || dLow.includes('soft starter') || dLow.includes('star-delta'));
+      const isInc = r.role === 'incomer' || r.role === 'bus_coupler' || r.role === 'coupler' || r.role === 'interconnector';
+      const catBucket = isInc ? 'Incomer / Coupler' : isVsd ? 'VSD / Inverter' : isStarter ? 'DOL / Motor Starter' : 'Outgoing Fuse / Breaker';
+
+      const phStr = tier.phases || (tpl && tpl.phases) || '3P';
+      const actPoles = phStr === '1P' ? 1 : phStr === '2P' ? 2 : 3;
+      const natStr = (tpl && tpl.phases) || '3P';
+      const natPoles = natStr === '1P' ? 1 : natStr === '2P' ? 2 : 3;
+      const ratedIn = Math.max(1, Number(r.ratedCurrentA || 1));
+      const fixedW = Number(r.fixedLossW || 0);
+      const ratedVarW = Math.max(0, Number(r.ratedLossW || 0) - fixedW);
+      const lossModelLbl = isVsd ? 'VSD (IGBT)' : 'Quadratic (I²R)';
+
+      addCell(s3, r3, 1, r.colName, 4);
+      addCell(s3, r3, 2, r.tag, 5);
+      addCell(s3, r3, 3, r.description, 4);
+      addCell(s3, r3, 4, catBucket, 4);
+      addCell(s3, r3, 5, actPoles, 19);
+      addCell(s3, r3, 6, natPoles, 19);
+      addCell(s3, r3, 7, ratedIn, 19);
+      addCell(s3, r3, 8, Number(r.iOp.toFixed(1)), 7);
+      addCell(s3, r3, 9, Number(fixedW.toFixed(1)), 7);
+      addCell(s3, r3, 10, Number(ratedVarW.toFixed(1)), 7);
+      addCell(s3, r3, 11, lossModelLbl, 4);
+      addCell(s3, r3, 12, null, 10, `=IF(K${r3}="VSD (IGBT)",0.25+0.75*(H${r3}/MAX(1,G${r3})),((H${r3}/MAX(1,G${r3}))^2)*(E${r3}/MAX(1,F${r3})))`);
+      addCell(s3, r3, 13, null, 8, `=I${r3}+J${r3}*L${r3}`);
+      addCell(s3, r3, 14, Number(((r.takeoffLossW || 0) + (r.cableLossW || 0)).toFixed(1)), 7);
+      addCell(s3, r3, 15, null, 8, `=M${r3}+N${r3}`);
+      r3 += 1;
+    });
+    const s3LastDataRow = Math.max(s3FirstRow, r3 - 1);
+    if (r3 === s3FirstRow) {
+      addCell(s3, r3, 1, 'None', 4); addCell(s3, r3, 3, 'No active devices', 4);
+      for (let cc = 5; cc <= 15; cc++) addCell(s3, r3, cc, 0, 8);
+      r3 += 1;
+    }
+
+    const rDevTot = r3;
+    s3H.set(rDevTot, 22);
+    addCell(s3, rDevTot, 1, `TOTAL ACTIVE DEVICES & CIRCUITS (${activeRows.length} circuits)`, 12);
+    addCell(s3, rDevTot, 13, null, 13, `=SUM(M${s3FirstRow}:M${s3LastDataRow})`);
+    addCell(s3, rDevTot, 14, null, 13, `=SUM(N${s3FirstRow}:N${s3LastDataRow})`);
+    addCell(s3, rDevTot, 15, null, 13, `=SUM(O${s3FirstRow}:O${s3LastDataRow})`);
+    s3M.push(`A${rDevTot}:L${rDevTot}`);
+
+    // Section C: Switchboard Summary Totals (including DOL, VSD, Busbars, Aux, Margin)
+    const rSumHdr = rDevTot + 2;
+    addCell(s3, rSumHdr, 1, 'C. SWITCHBOARD HEAT OUTPUT SUMMARY BY CATEGORY (W & kW)', 2);
+    s3M.push(`A${rSumHdr}:O${rSumHdr}`);
+
+    const sumItems = [
+      ['Incomers & Bus-Section Couplers (W)', `=SUMIF(D${s3FirstRow}:D${s3LastDataRow},"Incomer / Coupler",M${s3FirstRow}:M${s3LastDataRow})`, 8],
+      ['Outgoing Fuses & Circuit Breakers (W)', `=SUMIF(D${s3FirstRow}:D${s3LastDataRow},"Outgoing Fuse / Breaker",M${s3FirstRow}:M${s3LastDataRow})`, 8],
+      ['DOL / Motor Starters (W)', `=SUMIF(D${s3FirstRow}:D${s3LastDataRow},"DOL / Motor Starter",M${s3FirstRow}:M${s3LastDataRow})`, 8],
+      ['Variable Speed Drives — VSDs (W)', `=SUMIF(D${s3FirstRow}:D${s3LastDataRow},"VSD / Inverter",M${s3FirstRow}:M${s3LastDataRow})`, 8],
+      ['Compartment Take-Off Tails, Joints & Interconnector Cables (W)', `=N${rDevTot}`, 8],
+      ['Main Horizontal & Vertical Busbars + Splice Joints (from Sheet 2) (W)', `='2_Busbar_Heat_Breakdown'!J${s2TotalRow}`, 8],
+      ['Panel Auxiliaries — Metering, Relays, PSU & Lighting (W)', null, 7, Number(t.totalAuxW || 120)],
+    ];
+    let rs = rSumHdr + 1;
+    const sumStartRow = rs;
+    sumItems.forEach(([lbl, form, st, numVal]) => {
+      addCell(s3, rs, 1, lbl, 5);
+      s3M.push(`A${rs}:L${rs}`);
+      if (form) addCell(s3, rs, 13, null, st, form);
+      else addCell(s3, rs, 13, numVal, st);
+      addCell(s3, rs, 14, null, 10, `=M${rs}/1000`);
+      addCell(s3, rs, 15, 'kW', 4);
+      rs += 1;
+    });
+    const sumEndRow = rs - 1;
+
+    const rGrand = rs;
+    s3H.set(rGrand, 24);
+    addCell(s3, rGrand, 1, 'GRAND TOTAL SWITCHBOARD HEAT OUTPUT (BASE)', 12);
+    s3M.push(`A${rGrand}:L${rGrand}`);
+    addCell(s3, rGrand, 13, null, 13, `=SUM(M${sumStartRow}:M${sumEndRow})`);
+    addCell(s3, rGrand, 14, null, 14, `=M${rGrand}/1000`);
+    addCell(s3, rGrand, 15, 'kW', 12);
+
+    const rMargin = rGrand + 1;
+    s3H.set(rMargin, 24);
+    addCell(s3, rMargin, 1, `DESIGN HEAT LOAD WITH HVAC / FUTURE MARGIN (+${(marginDec * 100).toFixed(0)}%)`, 12);
+    s3M.push(`A${rMargin}:L${rMargin}`);
+    addCell(s3, rMargin, 13, null, 13, `=M${rGrand}*(1+${marginDec.toFixed(4)})`);
+    addCell(s3, rMargin, 14, null, 14, `=M${rMargin}/1000`);
+    addCell(s3, rMargin, 15, 'kW', 12);
+
+    // -------------------------------------------------------------------------
+    // SHEET 1: 1_GA_&_Kirchhoff_Map (Kirchhoff Explanation + Modifiable GA)
+    // -------------------------------------------------------------------------
+    const s1 = new Map();
+    const s1H = new Map();
+    const nCols = Math.max(1, cols.length);
+    const lastGaCol = colToLetter(Math.max(8, nCols + 1));
+    const s1M = [`A1:${lastGaCol}1`, `A2:${lastGaCol}2`, `A4:${lastGaCol}4`, `A5:${lastGaCol}5`, `A6:${lastGaCol}6`, `A7:${lastGaCol}7`, `A9:${lastGaCol}9`];
+    s1H.set(1, 28); s1H.set(2, 20); s1H.set(5, 24); s1H.set(6, 24); s1H.set(7, 24); s1H.set(10, 28); s1H.set(11, 26);
+
+    addCell(s1, 1, 1, `${project.meta.projectName || 'Switchboard'} — SIMPLIFIED GENERAL ARRANGEMENT & KIRCHHOFF BUSBAR MAP`, 1);
+    addCell(s1, 2, 1, `Doc Ref: ${project.meta.projectNumber || 'CEI-TH-001'} · Scenario: ${project.activeScenario || 'normal'} · Freely modifiable in Excel (zero sheet locks).`, 15);
+
+    addCell(s1, 4, 1, 'WHY BUSBAR HEAT IS LOWER — CURRENT TAPERING BY KIRCHHOFF\'S CURRENT LAW', 2);
+    addCell(s1, 5, 1, '1. Horizontal Busbar (HBB) Tapering: The incomer feeds total diversified board current into the Main HBB. At each column, Kirchhoff\'s Current Law (∑I_in = ∑I_out) reduces the current flowing into the next bay span (HBB-01, HBB-02, …) by that column\'s diversified load.', 15);
+    addCell(s1, 6, 1, '2. Vertical Dropper (VBB) Tapering: Inside each column, current similarly tapers down the Vertical Dropper (VBB-Cx-1, VBB-Cx-2, …) as each compartment branches off to its load.', 15);
+    addCell(s1, 7, 1, '3. Squared Current Effect (P = 3·I²·R_ac·L): Because Joule heat scales with the square of current, halving current cuts heat loss to 25%. Each unique busbar reference below is itemized with its own operating current and resistance on Sheet 2 (2_Busbar_Heat_Breakdown).', 15);
+
+    addCell(s1, 9, 1, 'SIMPLISTIC GENERAL ARRANGEMENT (MODIFIABLE IN EXCEL — UNIQUE BUSBAR SECTION REFERENCES SHOWN)', 2);
+    addCell(s1, 10, 1, 'MAIN HBB SPINE', 16);
+    addCell(s1, 11, 1, 'COLUMN / WIDTH', 3);
+
+    cols.forEach((col, cIdx) => {
+      const cc = cIdx + 2;
+      const outSeg = hbbSegs.find((s) => s.fromColIndex === cIdx || s.toColIndex === cIdx);
+      const exactSpan = hbbSegs.find((s) => s.fromColIndex === cIdx);
+      const hbbLbl = exactSpan
+        ? `${exactSpan.busRef} (${exactSpan.currentA.toFixed(0)} A · ${exactSpan.lengthM.toFixed(2)} m)`
+        : outSeg
+        ? `End of ${outSeg.busRef}`
+        : `HBB (${bb.ratedCurrentA} A)`;
+      addCell(s1, 10, cc, hbbLbl, 16);
+      addCell(s1, 11, cc, `${col.name}\n(${col.widthMm || 800} mm)`, 3);
+    });
+
+    const maxTiers = Math.max(1, ...cols.map((c) => (c.tiers || []).length));
+    for (let tIdx = 0; tIdx < maxTiers; tIdx++) {
+      const rTop = 12 + tIdx * 3;
+      s1H.set(rTop, 20);
+      s1H.set(rTop + 1, 22);
+      s1H.set(rTop + 2, 20);
+      addCell(s1, rTop, 1, `Tier ${tIdx + 1} — Tag / VBB Ref`, 17);
+      addCell(s1, rTop + 1, 1, `Tier ${tIdx + 1} — Device / Height`, 18);
+      addCell(s1, rTop + 2, 1, `Tier ${tIdx + 1} — I_op / Heat`, 18);
+
+      cols.forEach((col, cIdx) => {
+        const cc = cIdx + 2;
+        const tier = col.tiers && col.tiers[tIdx];
+        if (!tier) {
+          addCell(s1, rTop, cc, '—', 18);
+          addCell(s1, rTop + 1, cc, '', 18);
+          addCell(s1, rTop + 2, cc, '', 18);
+          return;
+        }
+        const dr = (evalRes.deviceRows || []).find((x) => x.colIndex === cIdx && x.tierIndex === tIdx);
+        const vRef = vbbByColTier.get(`${cIdx}:${tier.tag}`) || '';
+        const iOpStr = dr ? `${dr.iOp.toFixed(1)} A` : '0.0 A';
+        const wStr = dr ? `${dr.totalRowW.toFixed(1)} W` : '0.0 W';
+        addCell(s1, rTop, cc, `${tier.tag}${vRef ? `  [${vRef}]` : ''} (${tier.status || 'active'})`, 17);
+        addCell(s1, rTop + 1, cc, `${tier.description || tier.category} · ${tier.heightMm || 250}mm`, 6);
+        addCell(s1, rTop + 2, cc, `${iOpStr}  |  ${wStr}`, 18);
+      });
+    }
+
+    const rGaFoot = 12 + maxTiers * 3 + 1;
+    s1H.set(rGaFoot, 24);
+    addCell(s1, rGaFoot, 1, 'LINKED GRAND TOTAL HEAT OUTPUT', 12);
+    addCell(s1, rGaFoot, 2, null, 13, `='3_Devices_DOL_VSD_Breakdown'!M${rGrand}`);
+    addCell(s1, rGaFoot, 3, null, 14, `='3_Devices_DOL_VSD_Breakdown'!N${rGrand}`);
+    addCell(s1, rGaFoot, 4, `Design (+${(marginDec * 100).toFixed(0)}%):`, 12);
+    addCell(s1, rGaFoot, 5, null, 14, `='3_Devices_DOL_VSD_Breakdown'!N${rMargin}`);
+
+    const s1Widths = [26, ...cols.map(() => 28)];
+    const s2Widths = [15, 14, 34, 13, 18, 14, 14, 15, 15, 16];
+    const s3Widths = [18, 11, 34, 22, 11, 11, 12, 15, 13, 15, 16, 13, 14, 15, 15];
+
+    const sheet1Xml = makeSheetXml(s1, s1Widths, s1M, s1H);
+    const sheet2Xml = makeSheetXml(s2, s2Widths, s2M, s2H);
+    const sheet3Xml = makeSheetXml(s3, s3Widths, s3M, s3H);
+    const stylesXml = buildSimplifiedStylesXml();
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`;
+
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="${NS_MAIN}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="1_GA_&amp;_Kirchhoff_Map" sheetId="1" r:id="rId1"/>
+    <sheet name="2_Busbar_Heat_Breakdown" sheetId="2" r:id="rId2"/>
+    <sheet name="3_Devices_DOL_VSD_Breakdown" sheetId="3" r:id="rId3"/>
+  </sheets>
+  <calcPr calcId="191029" fullCalcOnLoad="1"/>
+</workbook>`;
+
+    const wbRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+    const enc = new TextEncoder();
+    const mkEntry = (name, str) => {
+      const data = enc.encode(str);
+      const nameBytes = enc.encode(name);
+      return { name, nameBytes, flags: 0, method: 0, modTime: 0, modDate: 0x5421, crc: crc32(data), compSize: data.length, uncompSize: data.length, extAttr: 0, compData: data };
+    };
+    const entries = [
+      mkEntry('[Content_Types].xml', contentTypesXml),
+      mkEntry('_rels/.rels', rootRelsXml),
+      mkEntry('xl/workbook.xml', workbookXml),
+      mkEntry('xl/_rels/workbook.xml.rels', wbRelsXml),
+      mkEntry('xl/styles.xml', stylesXml),
+      mkEntry('xl/worksheets/sheet1.xml', sheet1Xml),
+      mkEntry('xl/worksheets/sheet2.xml', sheet2Xml),
+      mkEntry('xl/worksheets/sheet3.xml', sheet3Xml),
+    ];
+    return buildZip(entries);
+  }
+
+  function exportSimplifiedAuditExcel(project) {
+    const bytes = buildSimplifiedAuditXlsxBytes(project);
+    const blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const base = (project.meta && project.meta.projectNumber ? project.meta.projectNumber : 'Switchgear').replace(/[^a-zA-Z0-9_-]/g, '_');
+    a.download = `${base}_Simplified_Audit.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return bytes.length;
+  }
+
   return {
     buildXlsxBytes,
     exportExcelWorkbook,
+    buildSimplifiedAuditXlsxBytes,
+    exportSimplifiedAuditExcel,
   };
 })();

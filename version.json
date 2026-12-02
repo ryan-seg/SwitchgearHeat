@@ -1,5 +1,5 @@
 {
-  "version": "4.1.0",
-  "released": "2026-12-01",
-  "notes": "Updated typical compartment heights & evidence for UK Form 4 Type 7 switchboards (BS EN 61439-2 / BEAMA · Powell / Actemium) with thermal-upsized fuse compartments (e.g. 125A fuse in 160A / 300mm frame), plus 1-click Reset All Devices to Suggested Defaults button on GA & Device Library."
+  "version": "4.2.0",
+  "released": "2026-12-02",
+  "notes": "Fixed Simple Mode Pull from Detailed load/incomer/status/geometry alignment so Simple Mode matches Detailed Mode accurately, and added freely modifiable 3-sheet Simplified Audit Excel (.xlsx) export with Kirchhoff tapering explanation, editable GA with unique busbar refs, busbar heat breakdown, and Devices/DOL/VSD formula breakdown."
 }

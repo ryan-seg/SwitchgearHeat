@@ -998,12 +998,22 @@ window.SGState = (function () {
       const tiers = ['', '', '', '', '', ''];
       const loads = ['', '', '', '', '', ''];
       const phases = ['', '', '', '', '', ''];
+      const roles = ['', '', '', '', '', ''];
+      const statuses = ['', '', '', '', '', ''];
+      const heights = ['', '', '', '', '', ''];
+      const ratedAmps = ['', '', '', '', '', ''];
+      const loadKws = ['', '', '', '', '', ''];
       const colTiers = (col.tiers || []).slice(0, 6);
       if (colTiers.length > maxTiers) maxTiers = Math.min(6, colTiers.length);
 
       colTiers.forEach((tier, tIdx) => {
         tiers[tIdx] = tier.templateId || '';
         phases[tIdx] = tier.phases || '3P';
+        roles[tIdx] = tier.role || 'feeder';
+        statuses[tIdx] = tier.status || 'active';
+        heights[tIdx] = Number(tier.heightMm) || 250;
+        ratedAmps[tIdx] = Number(tier.ratedCurrentA) || 0;
+        loadKws[tIdx] = Number(tier.loadKw || tier.motorKW || 0);
         if (tier.role === 'incomer') {
           incCount += 1;
         } else if (tier.role === 'bus_coupler') {
@@ -1016,21 +1026,23 @@ window.SGState = (function () {
           else if (tier.category && tier.category.includes('Starter')) dolCount += 1;
           else feederCount += 1;
 
-          // Carry exact operating current (0 A if Standby/Future so Normal summary matches Detailed!)
-          if (tier.status === 'standby' || tier.status === 'future') {
-            loads[tIdx] = 0;
-          } else {
-            const iOp = window.SGPhysics.calcFeederCurrent(tier, V);
-            loads[tIdx] = Math.round(iOp * 10) / 10;
-          }
+          // Carry exact operating current (status array preserves Active / Future / Standby cleanly!)
+          const iOp = window.SGPhysics.calcFeederCurrent(tier, V);
+          loads[tIdx] = Math.round(iOp * 10) / 10;
         }
       });
 
       return {
         name: col.name || `COL-0${cIdx + 1}`,
+        widthMm: Number(col.widthMm) || 800,
         tiers,
         loads,
         phases,
+        roles,
+        statuses,
+        heights,
+        ratedAmps,
+        loadKws,
       };
     });
 

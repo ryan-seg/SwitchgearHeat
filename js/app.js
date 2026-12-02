@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '4.1.0';
+  const APP_VERSION = '4.2.0';
 
   function loadInitialProject() {
     try {
@@ -3144,6 +3144,7 @@
             <button id="rep-btn-print" class="btn btn-sm btn-primary">🖨 Print / Save PDF</button>
             <button id="rep-btn-dl-word" class="btn btn-sm btn-primary" title="Download formatted Engineering Calculation Note (.doc for Microsoft Word) matching Section 6.1 / 6.2 / Appendix A">📝 Download Word (.doc)</button>
             <button id="rep-btn-dl-xlsx" class="btn btn-sm btn-primary">📊 Download Excel (.xlsx)</button>
+            <button id="rep-btn-dl-simple-xlsx" class="btn btn-sm btn-secondary" title="Export freely editable 3-sheet Simplified Audit Excel (GA + Kirchhoff Map, Busbar Breakdown, Devices/DOL/VSD Breakdown)">📑 Simplified Audit (.xlsx)</button>
             <button id="rep-btn-copy" class="btn btn-sm btn-secondary">📋 Copy ${rcfg.outputFormat === 'markdown' ? 'Markdown' : 'Text Summary'}</button>
             <button id="rep-btn-dl-html" class="btn btn-sm btn-secondary">⬇ Download HTML</button>
             <button id="rep-btn-dl-txt" class="btn btn-sm btn-secondary">⬇ Download .txt</button>
@@ -3202,6 +3203,15 @@
       setTimeout(() => (btn.textContent = orig), 1800);
     });
     document.getElementById('rep-btn-dl-xlsx').addEventListener('click', () => triggerExcelWorkbookExport(document.getElementById('rep-btn-dl-xlsx')));
+    const repSimpXlsx = document.getElementById('rep-btn-dl-simple-xlsx');
+    if (repSimpXlsx) {
+      repSimpXlsx.addEventListener('click', () => {
+        window.SGXlsxExport.exportSimplifiedAuditExcel(project);
+        const orig = repSimpXlsx.textContent;
+        repSimpXlsx.textContent = '✓ Audit Exported!';
+        setTimeout(() => (repSimpXlsx.textContent = orig), 2000);
+      });
+    }
     document.getElementById('rep-btn-copy').addEventListener('click', () => {
       const btn = document.getElementById('rep-btn-copy');
       const txt = window.SGReport.buildTextOrMarkdownReport(project, evalRes, allScenarios, rcfg.outputFormat === 'markdown');
@@ -4264,6 +4274,21 @@
 
     const btnXlsx = document.getElementById('btn-export-xlsx');
     if (btnXlsx) btnXlsx.addEventListener('click', () => triggerExcelWorkbookExport(btnXlsx));
+
+    const btnSimpXlsx = document.getElementById('btn-export-simple-xlsx');
+    if (btnSimpXlsx) {
+      btnSimpXlsx.addEventListener('click', () => {
+        try {
+          window.SGXlsxExport.exportSimplifiedAuditExcel(project);
+          const orig = btnSimpXlsx.textContent;
+          btnSimpXlsx.textContent = '✓ Audit Exported!';
+          setTimeout(() => (btnSimpXlsx.textContent = orig), 2000);
+        } catch (err) {
+          console.error('Simplified Audit export failed:', err);
+          alert('Simplified Audit Excel export failed: ' + err.message);
+        }
+      });
+    }
 
     const btnWord = document.getElementById('btn-export-word');
     if (btnWord) {
