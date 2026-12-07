@@ -29,6 +29,8 @@ window.SGState = (function () {
         manufacturer: cloned.manufacturer || 'Generic IEC',
         modelSeries: cloned.modelSeries || '',
         frameSize: cloned.frameSize || cloned.modelSeries || '',
+        fuseLinkId: cloned.fuseLinkId || (cloned.category === 'HRC Fuse-Switch' ? cloned.id : 'none'),
+        switchFrameA: cloned.switchFrameA || (window.SGCatalog.getSwitchFrameSpec ? window.SGCatalog.getSwitchFrameSpec(cloned.ratedCurrentA).frameA : cloned.ratedCurrentA),
         sourceRef: cloned.sourceRef || '',
         sourceUrl: cloned.sourceUrl || '',
         status: 'active', // 'active' | 'future' | 'standby'

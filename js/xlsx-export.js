@@ -1244,10 +1244,612 @@ window.SGXlsxExport = (function () {
     return bytes.length;
   }
 
+  // =========================================================================
+  // BASIC SINGLE-SHEET VERTICAL EXCEL OUTPUT (.xlsx) — TOP-TO-BOTTOM FLOW:
+  //  1. High-Level Switchgear GA (tier width, description, busbar load, tier load, busbar loss, stacked devices)
+  //  2. Busbar CSA, Temp, DC/AC Resistance & Busbar Section Resistance Calculation
+  //  3. Device Dissipation by Category (Incomer/Coupler, Outgoing Fuses/Feeders, Starters w/ Star-Delta sub-components, VSDs)
+  //  4. Switchroom Data Inputs, V_req, ACH, V_nat, Air Density, Specific Heat & Referenced Sources
+  // =========================================================================
+  function buildBasicHeatCalcXlsxBytes(project) {
+    const evalRes = window.SGPhysics.evaluateSwitchgear(project, project.activeScenario || 'normal');
+    const cfg = project.config || {};
+    const bb = project.mainBusbar || {};
+    const hr = evalRes.hbbRes;
+    const t = evalRes.totals;
+    const cols = project.columns || [];
+    const devLib = project.deviceLibrary || window.SGCatalog.DEFAULT_DEVICE_TEMPLATES || [];
+    const fuseCat = (window.SGCatalog && window.SGCatalog.HRC_FUSE_CATALOG) || [];
+    const marginPct = Number(cfg.hvacSafetyMarginPct || 0);
+    const marginDec = marginPct / 100;
+    const jointR_uOhm = Number(cfg.boltedJointResistanceMicroOhm || 15);
+    const mat = hr && hr.material ? hr.material : window.SGPhysics.MATERIALS.cu_100;
+    const rv = window.SGPhysics.calcRoomVentilation(project.room || {}, t.grandTotalKW, marginPct);
+
+    const rows = new Map();
+    const rowH = new Map();
+    const merges = [];
+    const maxColSpan = Math.max(14, cols.length + 1);
+    const endL = colToLetter(maxColSpan);
+
+    function cell(r, c, val, st, form) {
+      if (!rows.has(r)) rows.set(r, []);
+      rows.get(r).push(form ? { c, f: form, s: st } : { c, v: val, s: st });
+    }
+    function mergeRow(r, c1, c2) {
+      if (c2 > c1) merges.push(`${colToLetter(c1)}${r}:${colToLetter(c2)}${r}`);
+    }
+
+    // Title Banner
+    rowH.set(1, 28); rowH.set(2, 20);
+    cell(1, 1, `${project.meta.projectName || 'LV Switchboard'} — BASIC SWITCHGEAR HEAT LOSS & SWITCHROOM VENTILATION CALCULATION`, 1);
+    mergeRow(1, 1, maxColSpan);
+    cell(2, 1, `Doc Ref: ${project.meta.projectNumber || 'CEI-TH-001'} · Rev: ${project.meta.revision || 'Rev A'} · Engineer: ${project.meta.engineer || 'CE&I'} · Scenario: ${project.activeScenario || 'normal'} · ${cfg.voltageV || 400}V ${cfg.frequencyHz || 50}Hz ${cfg.poles || '3P+N'} (RDF ${((cfg.diversityFactorRDF || 0.9) * 100).toFixed(0)}%)`, 15);
+    mergeRow(2, 1, maxColSpan);
+
+    // =========================================================================
+    // SECTION 1: HIGH-LEVEL GENERAL ARRANGEMENT (GA) OF SWITCHGEAR
+    // =========================================================================
+    let r = 4;
+    rowH.set(r, 24);
+    cell(r, 1, '1. HIGH-LEVEL GENERAL ARRANGEMENT (GA) OF THE SWITCHGEAR', 2);
+    mergeRow(r, 1, maxColSpan);
+    r += 1;
+
+    const rGaColHdr = r;
+    const rGaWidth = r + 1;
+    const rGaDesc = r + 2;
+    const rGaBusLoad = r + 3;
+    const rGaTierLoad = r + 4;
+    const rGaBusLoss = r + 5;
+    rowH.set(rGaColHdr, 24);
+
+    cell(rGaColHdr, 1, 'Switchgear Bay / Column', 3);
+    cell(rGaWidth, 1, 'Tier / Bay Width (mm)', 5);
+    cell(rGaDesc, 1, 'Tier / Bay Description', 5);
+    cell(rGaBusLoad, 1, 'Horizontal Busbar Load (A)', 5);
+    cell(rGaTierLoad, 1, 'Tier / Column Operating Load (A)', 5);
+    cell(rGaBusLoss, 1, 'Busbar Segment Heat Loss in Bay (W)', 5);
+
+    const hbbSegs = (evalRes.hbbSegments || []).map((s, idx) =>
+      Object.assign({}, s, { busRef: `HBB-${String(idx + 1).padStart(2, '0')}` })
+    );
+    const vbbSegs = (evalRes.vbbSegments || []).map((s, idx) => {
+      const cr = evalRes.columns && evalRes.columns[s.colIndex];
+      const vRac = cr && cr.vbbRes ? cr.vbbRes.rAcT_uOhmPerM : hr.rAcT_uOhmPerM;
+      return Object.assign({}, s, { busRef: `VBB-C${s.colIndex + 1}-${idx + 1}`, vRac });
+    });
+
+    cols.forEach((col, cIdx) => {
+      const cc = cIdx + 2;
+      const cr = evalRes.columns[cIdx];
+      // HBB segment associated with this column (outgoing span from cIdx, or incoming span to last col)
+      const spanOut = hbbSegs.find((s) => s.fromColIndex === cIdx);
+      const spanIn = hbbSegs.find((s) => s.toColIndex === cIdx);
+      const hbbAmps = spanOut ? spanOut.currentA : (spanIn ? spanIn.currentA : 0);
+      const hbbSpanW = spanOut ? spanOut.totalSegW : 0;
+      const vbbColW = cr ? (cr.vbbTotalLossW || 0) : 0;
+      const bayBusLossW = hbbSpanW + vbbColW;
+      const roleSummary = cr && cr.hasIncomer ? 'Main Incomer Bay' : cr && cr.hasCoupler ? 'Bus Coupler Bay' : (col.tiers || []).some((x) => x.role === 'interconnector') ? 'Interconnector Bay' : 'Outgoing Feeder / MCC Tier';
+      const tierLoadA = cr && cr.hasIncomer ? cr.incomerSupplyA : (cr ? cr.colTotalLoadA : 0);
+
+      cell(rGaColHdr, cc, `COL-0${cIdx + 1}`, 3);
+      cell(rGaWidth, cc, Number(col.widthMm || 800), 19);
+      cell(rGaDesc, cc, `${col.name} (${roleSummary})`, 6);
+      cell(rGaBusLoad, cc, Number(hbbAmps.toFixed(1)), 16);
+      cell(rGaTierLoad, cc, Number(tierLoadA.toFixed(1)), 8);
+      cell(rGaBusLoss, cc, Number(bayBusLossW.toFixed(1)), 8);
+    });
+
+    r = rGaBusLoss + 1;
+    const maxTiers = Math.max(1, ...cols.map((c) => (c.tiers || []).length));
+    for (let tIdx = 0; tIdx < maxTiers; tIdx++) {
+      const rT1 = r;
+      const rT2 = r + 1;
+      const rT3 = r + 2;
+      rowH.set(rT1, 20); rowH.set(rT2, 22); rowH.set(rT3, 20);
+      cell(rT1, 1, `Compartment ${tIdx + 1} — Tag & Device Type`, 17);
+      cell(rT2, 1, `Compartment ${tIdx + 1} — Operating / Rated Current`, 18);
+      cell(rT3, 1, `Compartment ${tIdx + 1} — Duty / Standby / Future`, 18);
+
+      cols.forEach((col, cIdx) => {
+        const cc = cIdx + 2;
+        const tier = col.tiers && col.tiers[tIdx];
+        if (!tier) {
+          cell(rT1, cc, '— Empty —', 18);
+          cell(rT2, cc, '', 18);
+          cell(rT3, cc, '', 18);
+          return;
+        }
+        const dr = (evalRes.deviceRows || []).find((x) => x.colIndex === cIdx && x.tierIndex === tIdx);
+        const fObj = fuseCat.find((f) => f.id === tier.fuseLinkId);
+        const sizeBadge = `${fObj ? `${fObj.amps}A ${fObj.size} Fuse · ` : ''}${tier.switchFrameA ? `${tier.switchFrameA}A Frame · ` : ''}${tier.heightMm || 250}mm`;
+        const statusLabel = tier.role === 'spacer' ? 'SPARE SPACE' : tier.status === 'standby' ? 'STANDBY (0 W)' : tier.status === 'future' ? 'FUTURE' : 'DUTY (Active)';
+        const iOpVal = dr ? dr.iOp : 0;
+        const devW = dr ? dr.totalRowW : 0;
+
+        cell(rT1, cc, `${tier.tag}: ${tier.category} (${sizeBadge})`, 17);
+        cell(rT2, cc, `I_op = ${iOpVal.toFixed(1)} A  |  I_n = ${tier.ratedCurrentA} A (${tier.phases || '3P'})`, 18);
+        cell(rT3, cc, `${statusLabel}  ·  Loss = ${devW.toFixed(1)} W`, 6);
+      });
+      r += 3;
+    }
+
+    // =========================================================================
+    // SECTION 2: BUSBAR CSA, DC/AC RESISTANCE & SECTION RESISTANCE CALCULATION
+    // =========================================================================
+    r += 1;
+    rowH.set(r, 24);
+    cell(r, 1, '2. BUSBAR CSA, TEMPERATURE, DC/AC RESISTANCE & SECTION HEAT LOSS CALCULATION', 2);
+    mergeRow(r, 1, maxColSpan);
+    r += 1;
+
+    ['Parameter', 'Value', 'Units', 'Formula / Derivation', 'Reference / Standard'].forEach((h, idx) => {
+      if (idx === 0) { cell(r, 1, h, 3); mergeRow(r, 1, 2); }
+      else if (idx === 1) cell(r, 3, h, 3);
+      else if (idx === 2) cell(r, 4, h, 3);
+      else if (idx === 3) { cell(r, 5, h, 3); mergeRow(r, 5, 8); }
+      else { cell(r, 9, h, 3); mergeRow(r, 9, 14); }
+    });
+    r += 1;
+
+    const rBars = r;
+    const rBarW = r + 1;
+    const rBarT = r + 2;
+    const rCsa = r + 3;
+    const rRho20 = r + 4;
+    const rAlpha = r + 5;
+    const rBusT = r + 6;
+    const rDc20 = r + 7;
+    const rDcT = r + 8;
+    const rKac = r + 9;
+    const rAcT = r + 10;
+    const rJnt = r + 11;
+
+    const bbParamDefs = [
+      [rBars, 'Conductors / Bars per Phase (n_bars)', Number(bb.barsPerPhase || 2), 19, 'bars/ph', 'Input from switchboard busbar arrangement', bb.certRef || 'IEC 61439-1 Type-Tested Busbar Spec'],
+      [rBarW, 'Individual Bar Width (w)', Number(bb.widthMm || 75), 7, 'mm', 'Input bar width', bb.certRef || 'IEC 61439-1 Busbar Geometry'],
+      [rBarT, 'Individual Bar Thickness (t)', Number(bb.thicknessMm || 6), 7, 'mm', 'Input bar thickness', bb.certRef || 'IEC 61439-1 Busbar Geometry'],
+      [rCsa, 'Busbar Cross-Sectional Area per Phase (CSA)', null, 9, 'mm²', 'A = n_bars × w × t', 'Cross-sectional copper area per phase', `=C${rBars}*C${rBarW}*C${rBarT}`],
+      [rRho20, 'Conductor Resistivity at 20 °C (ρ_20)', Number(mat.rho20 || 0.017241), 10, 'Ω·mm²/m', 'Reference conductor resistivity at 20 °C', `${mat.name} — IEC 60028 / Copper Development Assoc. Pub 22`],
+      [rAlpha, 'Temperature Coefficient of Resistance (α_20)', Number(mat.alpha20 || 0.00393), 10, '1/K', 'Linear resistance temperature coefficient at 20 °C', 'IEC 60028 / IEC TR 60890 Conductor Properties'],
+      [rBusT, 'Busbar Operating Temperature (T_bus)', Number(hr.tempC || 70), 7, '°C', 'Steady-state operating conductor temperature', 'IEC 61439-1 Enclosed Busbar Thermal Basis'],
+      [rDc20, 'DC Resistance per Metre at 20 °C (R_dc,20)', null, 9, 'µΩ/m', 'R_dc,20 = (ρ_20 / CSA) × 10⁶', 'Fundamental Ohm\'s / Pouillet\'s Law', `=(C${rRho20}/MAX(1,C${rCsa}))*1000000`],
+      [rDcT, 'DC Resistance at Operating Temp (R_dc,T)', null, 9, 'µΩ/m', 'R_dc(T) = R_dc,20 × [1 + α_20 × (T_bus − 20)]', 'IEC 60439 / CDA Temperature Correction Formula', `=C${rDc20}*(1+C${rAlpha}*(C${rBusT}-20))`],
+      [rKac, 'AC Skin & Proximity Conversion Factor (k_AC)', Number(hr.kAcUsed || 1.2), 10, '-', 'k_AC = R_ac / R_dc (50 Hz skin & proximity effect)', 'Schneider Cahier Technique No. 83 / CDA Pub 22'],
+      [rAcT, 'Overall AC Resistance per Metre (R_ac)', null, 9, 'µΩ/m', 'R_ac(T) = k_AC × R_dc(T)', 'Governing 50 Hz AC Phase Resistance per Metre', `=C${rDcT}*C${rKac}`],
+      [rJnt, 'Bolted Splice Joint Contact Resistance (R_joint)', jointR_uOhm, 7, 'µΩ/ph', 'Per-phase bolted fishplate splice resistance', 'IEC TR 60890 Typical Torqued Busbar Joint'],
+    ];
+
+    bbParamDefs.forEach(([rr, pName, pVal, pSt, pUnit, pEq, pRef, pForm]) => {
+      cell(rr, 1, pName, 5); mergeRow(rr, 1, 2);
+      if (pForm) cell(rr, 3, null, pSt, pForm);
+      else cell(rr, 3, pVal, pSt);
+      cell(rr, 4, pUnit, 4);
+      cell(rr, 5, pEq, 4); mergeRow(rr, 5, 8);
+      cell(rr, 9, pRef, 4); mergeRow(rr, 9, 14);
+    });
+    r = rJnt + 2;
+
+    // 2B: Busbar Section Resistance & Heat Loss Table
+    rowH.set(r, 22);
+    cell(r, 1, '2B. BUSBAR SECTION RESISTANCE & HEAT LOSS BREAKDOWN (P_section = 3 × I_seg² × R_total × 10⁻⁶)', 2);
+    mergeRow(r, 1, maxColSpan);
+    r += 1;
+    rowH.set(r, 26);
+    [
+      'Section Ref', 'Busbar Type', 'Span / Location', 'Length L (m)', 'Unit R_ac (µΩ/m)',
+      'Section R_sec = R_ac×L (µΩ)', 'Joint R_j (µΩ)', 'Total R_tot (µΩ)', 'Operating I_seg (A)', 'Section 3-Ph Heat Loss (W)'
+    ].forEach((h, i) => cell(r, i + 1, h, 3));
+    cell(r, 11, 'Notes / Kirchhoff Tapering Basis', 3); mergeRow(r, 11, 14);
+    r += 1;
+
+    const rBusStart = r;
+    hbbSegs.forEach((seg) => {
+      cell(r, 1, seg.busRef, 5);
+      cell(r, 2, 'Main HBB', 4);
+      cell(r, 3, `${seg.fromColName} ${seg.direction === 'right' ? '→' : '←'} ${seg.toColName}`, 4);
+      cell(r, 4, Number(seg.lengthM.toFixed(3)), 7);
+      cell(r, 5, null, 9, `=$C$${rAcT}`);
+      cell(r, 6, null, 9, `=D${r}*E${r}`);
+      cell(r, 7, null, 9, `=$C$${rJnt}`);
+      cell(r, 8, null, 9, `=F${r}+G${r}`);
+      cell(r, 9, Number(seg.currentA.toFixed(1)), 7);
+      cell(r, 10, null, 8, `=3*(I${r}^2)*(H${r}/1000000)`);
+      cell(r, 11, 'Kirchhoff tapered horizontal bay current + bolted bay splice', 4); mergeRow(r, 11, 14);
+      r += 1;
+    });
+    vbbSegs.forEach((seg) => {
+      cell(r, 1, seg.busRef, 5);
+      cell(r, 2, 'Vertical VBB', 4);
+      cell(r, 3, `${seg.colName}: ${seg.fromLabel} → ${seg.toLabel}`, 4);
+      cell(r, 4, Number(seg.lengthM.toFixed(3)), 7);
+      cell(r, 5, Number(seg.vRac.toFixed(2)), 7);
+      cell(r, 6, null, 9, `=D${r}*E${r}`);
+      cell(r, 7, 0, 9);
+      cell(r, 8, null, 9, `=F${r}+G${r}`);
+      cell(r, 9, Number(seg.currentA.toFixed(1)), 7);
+      cell(r, 10, null, 8, `=3*(I${r}^2)*(H${r}/1000000)`);
+      cell(r, 11, `Dropper span driven by compartment heights (EL +${seg.takeoffElevationMm}mm)`, 4); mergeRow(r, 11, 14);
+      r += 1;
+    });
+    if (r === rBusStart) {
+      cell(r, 1, 'HBB-01', 4); cell(r, 2, 'Main HBB', 4); cell(r, 3, 'No active current', 4);
+      for (let cc = 4; cc <= 10; cc++) cell(r, cc, 0, 8);
+      cell(r, 11, 'De-energised / 0 A', 4); mergeRow(r, 11, 14);
+      r += 1;
+    }
+    const rBusEnd = r - 1;
+    const rBusTot = r;
+    rowH.set(rBusTot, 23);
+    cell(rBusTot, 1, 'TOTAL MAIN HBB, VERTICAL VBB & SPLICE JOINT LOSSES', 12); mergeRow(rBusTot, 1, 3);
+    cell(rBusTot, 4, null, 13, `=SUM(D${rBusStart}:D${rBusEnd})`);
+    cell(rBusTot, 5, '', 12); cell(rBusTot, 6, null, 13, `=SUM(F${rBusStart}:F${rBusEnd})`);
+    cell(rBusTot, 7, '', 12); cell(rBusTot, 8, '', 12); cell(rBusTot, 9, '', 12);
+    cell(rBusTot, 10, null, 13, `=SUM(J${rBusStart}:J${rBusEnd})`);
+    cell(rBusTot, 11, 'Sum of all tapered horizontal & vertical busbar sections (W)', 12); mergeRow(rBusTot, 11, 14);
+    r += 2;
+
+    // =========================================================================
+    // SECTION 3: DEVICE DISSIPATION BY CATEGORY (3.1 INCOMER, 3.2 FUSES/FEEDERS, 3.3 STARTERS/STAR-DELTA, 3.4 VSD)
+    // =========================================================================
+    rowH.set(r, 24);
+    cell(r, 1, '3. PROTECTIVE DEVICES, FUSES, MOTOR STARTERS (INCL. STAR-DELTA BREAKDOWN) & VSD DISSIPATION', 2);
+    mergeRow(r, 1, maxColSpan);
+    r += 1;
+    cell(r, 1, 'Resistive Formula (IEC TR 60890): P_op = P_fix + P_var,rated × (Active Poles / Native Poles) × (I_op / I_n)²   |   VSD IGBT Formula (IEC 61800-9-2): P_op = P_fix + P_var,rated × [0.25 + 0.75 × (I_op / I_n)]', 15);
+    mergeRow(r, 1, maxColSpan);
+    r += 1;
+
+    function writeDeviceTableHeader(rr) {
+      rowH.set(rr, 28);
+      [
+        'Col / Tag', 'Device / Component Breakdown', 'Fuse / Frame / Comp Size', 'Reference Device & Source',
+        'Status', 'Active Poles', 'Native Poles', 'Operating I_op (A)', 'Rated I_n (A)',
+        'Mfr Fixed W', 'Mfr Rated Var W', 'Curve', 'Per-Item Loss (W)', 'Frame Link / Cable (W)'
+      ].forEach((h, i) => cell(rr, i + 1, h, 3));
+    }
+
+    const nonSpacerRows = (evalRes.deviceRows || []).filter((dr) => dr.role !== 'spacer');
+    function getTierAndTpl(dr) {
+      let tier = {};
+      try { tier = cols[dr.colIndex].tiers[dr.tierIndex] || {}; } catch (e) {}
+      const tpl = devLib.find((x) => x.id === tier.templateId) || null;
+      return { tier, tpl };
+    }
+    function classifyRow(dr) {
+      const c = String(dr.category || '').toLowerCase();
+      const d = String(dr.description || '').toLowerCase();
+      if (dr.role === 'incomer' || dr.role === 'bus_coupler' || dr.role === 'coupler' || dr.role === 'interconnector') return 'incomer';
+      if (c.includes('vsd') || c.includes('drive') || c.includes('inverter') || d.includes('vsd')) return 'vsd';
+      if (c.includes('starter') || c.includes('motor') || d.includes('dol') || d.includes('star-delta') || d.includes('soft starter')) return 'starter';
+      return 'feeder';
+    }
+
+    function emitCategorySection(secTitle, rowsList, expandSubComponents) {
+      rowH.set(r, 22);
+      cell(r, 1, secTitle, 2); mergeRow(r, 1, maxColSpan);
+      r += 1;
+      writeDeviceTableHeader(r);
+      r += 1;
+      const startR = r;
+
+      if (rowsList.length === 0) {
+        cell(r, 1, '—', 4); cell(r, 2, 'No devices in this category on current design', 4);
+        for (let cc = 3; cc <= 11; cc++) cell(r, cc, cc >= 6 ? 0 : '—', cc >= 6 ? 8 : 4);
+        cell(r, 12, 'I²R', 4); cell(r, 13, 0, 8); cell(r, 14, 0, 8);
+        r += 1;
+      }
+
+      rowsList.forEach((dr) => {
+        const { tier, tpl } = getTierAndTpl(dr);
+        const fObj = fuseCat.find((f) => f.id === tier.fuseLinkId);
+        const frSpec = window.SGCatalog.getSwitchFrameSpec
+          ? window.SGCatalog.getSwitchFrameSpec(tier.switchFrameA || tier.ratedCurrentA || dr.ratedCurrentA)
+          : { frameA: dr.ratedCurrentA, csaMm2: 70 };
+        const sizeInfo = `${fObj ? `${fObj.amps}A ${fObj.size} Fuse` : 'Unfused'} / ${tier.switchFrameA || frSpec.frameA}A Frame (${frSpec.csaMm2}mm² Cu) / ${tier.heightMm || 250}mm`;
+        const refInfo = `${tpl ? tpl.name : dr.description} (${tier.sourceRef || (tpl && tpl.sourceRef) || 'IEC TR 60890'})`;
+        const stLbl = tier.status === 'standby' ? 'Standby' : tier.status === 'future' ? 'Future' : !dr.isActive ? 'Standby (N-1)' : 'Duty';
+        const phStr = tier.phases || (tpl && tpl.phases) || '3P';
+        const actP = phStr === '1P' ? 1 : phStr === '2P' ? 2 : 3;
+        const natStr = (tpl && tpl.phases) || '3P';
+        const natP = natStr === '1P' ? 1 : natStr === '2P' ? 2 : 3;
+        const linkCableW = Number(((dr.takeoffLossW || 0) + (dr.cableLossW || 0)).toFixed(2));
+        const iOpEffective = dr.isActive ? Number(dr.iOp.toFixed(1)) : 0;
+
+        const subs = Array.isArray(tier.subComponents) && tier.subComponents.length > 0 ? tier.subComponents : null;
+        const shouldExpand = subs && (expandSubComponents || subs.length > 1);
+
+        if (shouldExpand) {
+          const isStarDelta = /star-delta/i.test(dr.category || '') || /star-delta/i.test(dr.description || '');
+          subs.forEach((sc, sIdx) => {
+            const isVsdCurve = sc.lossModel === 'vsd_efficiency' || (!sc.lossModel && tier.lossModel === 'vsd_efficiency' && Number(sc.ratedLossW) > 0);
+            const curveLbl = isVsdCurve ? 'IGBT' : 'I²R';
+            const sdNote = isStarDelta ? `[Star-Delta Comp ${sIdx + 1}/${subs.length}] ` : `[Comp ${sIdx + 1}/${subs.length}] `;
+            cell(r, 1, `${dr.colName} · ${dr.tag}`, 5);
+            cell(r, 2, `${dr.description} — ${sdNote}${sc.name}`, 4);
+            cell(r, 3, sizeInfo, 4);
+            cell(r, 4, refInfo, 4);
+            cell(r, 5, stLbl, 4);
+            cell(r, 6, actP, 19);
+            cell(r, 7, natP, 19);
+            cell(r, 8, iOpEffective, 7);
+            cell(r, 9, Math.max(1, Number(sc.ratedCurrentA || dr.ratedCurrentA || 1)), 19);
+            cell(r, 10, Number((sc.fixedLossW || 0).toFixed(2)), 7);
+            cell(r, 11, Number((sc.ratedLossW || 0).toFixed(2)), 7);
+            cell(r, 12, curveLbl, 4);
+            cell(
+              r,
+              13,
+              null,
+              8,
+              `=IF(H${r}<=0,0,J${r}+K${r}*IF(L${r}="IGBT",0.25+0.75*(H${r}/MAX(1,I${r})),((H${r}/MAX(1,I${r}))^2)*(F${r}/MAX(1,G${r}))))`
+            );
+            cell(r, 14, sIdx === 0 ? linkCableW : 0, sIdx === 0 ? 7 : 8);
+            r += 1;
+          });
+        } else {
+          const isVsd = classifyRow(dr) === 'vsd' || tier.lossModel === 'vsd_efficiency';
+          const curveLbl = isVsd ? 'IGBT' : 'I²R';
+          const fixedW = Number((dr.fixedLossW || tier.fixedLossW || 0).toFixed(2));
+          // Note: tier.ratedLossW is variable rated loss when fixedLossW is stored separately!
+          const varRatedW = subs
+            ? Number((subs[0].ratedLossW || 0).toFixed(2))
+            : Number((tier.ratedLossW != null ? tier.ratedLossW : Math.max(0, dr.ratedLossW - fixedW)).toFixed(2));
+
+          cell(r, 1, `${dr.colName} · ${dr.tag}`, 5);
+          cell(r, 2, dr.description, 4);
+          cell(r, 3, sizeInfo, 4);
+          cell(r, 4, refInfo, 4);
+          cell(r, 5, stLbl, 4);
+          cell(r, 6, actP, 19);
+          cell(r, 7, natP, 19);
+          cell(r, 8, iOpEffective, 7);
+          cell(r, 9, Math.max(1, Number(dr.ratedCurrentA || 1)), 19);
+          cell(r, 10, fixedW, 7);
+          cell(r, 11, varRatedW, 7);
+          cell(r, 12, curveLbl, 4);
+          cell(
+            r,
+            13,
+            null,
+            8,
+            `=IF(H${r}<=0,0,J${r}+K${r}*IF(L${r}="IGBT",0.25+0.75*(H${r}/MAX(1,I${r})),((H${r}/MAX(1,I${r}))^2)*(F${r}/MAX(1,G${r}))))`
+          );
+          cell(r, 14, linkCableW, 7);
+          r += 1;
+        }
+      });
+
+      const endR = r - 1;
+      const subR = r;
+      rowH.set(subR, 22);
+      cell(subR, 1, `SUBTOTAL — ${secTitle}`, 12); mergeRow(subR, 1, 12);
+      cell(subR, 13, null, 13, `=SUM(M${startR}:M${endR})`);
+      cell(subR, 14, null, 13, `=SUM(N${startR}:N${endR})`);
+      r += 2;
+      return subR;
+    }
+
+    const incList = nonSpacerRows.filter((x) => classifyRow(x) === 'incomer');
+    const fdrList = nonSpacerRows.filter((x) => classifyRow(x) === 'feeder');
+    const stList = nonSpacerRows.filter((x) => classifyRow(x) === 'starter');
+    const vsdList = nonSpacerRows.filter((x) => classifyRow(x) === 'vsd');
+
+    const rSubInc = emitCategorySection('3.1 INCOMERS, BUS COUPLERS & INTERCONNECTORS', incList, true);
+    const rSubFdr = emitCategorySection('3.2 OUTGOING FUSES & CIRCUIT BREAKER FEEDERS (FUSE LINKS VS. SWITCH FRAME CONTACTS)', fdrList, true);
+    const rSubSt = emitCategorySection('3.3 MOTOR STARTERS (DOL, STAR-DELTA COMPONENT-BY-COMPONENT BREAKDOWN & SOFT STARTERS)', stList, true);
+    const rSubVsd = emitCategorySection('3.4 VARIABLE SPEED DRIVES (VSDs — REFERENCED IEC 61800-9-2 CDM & IGBT PART-LOAD CALCULATION)', vsdList, true);
+
+    // 3.5 Switchboard Grand Summary
+    rowH.set(r, 23);
+    cell(r, 1, '3.5 SWITCHBOARD TOTAL HEAT DISSIPATION SUMMARY', 2); mergeRow(r, 1, maxColSpan);
+    r += 1;
+    const rAuxRow = r;
+    cell(rAuxRow, 1, 'Panel Auxiliaries (Metering, Protection Relays, Control PSUs, Cabinet Lighting)', 5); mergeRow(rAuxRow, 1, 12);
+    cell(rAuxRow, 13, Number((t.totalAuxW || 120).toFixed(1)), 7);
+    cell(rAuxRow, 14, 0, 8);
+    r += 1;
+
+    const rLinksRow = r;
+    cell(rLinksRow, 1, 'Total Compartment Frame Take-Off Copper Links, Termination Joints & Interconnector Cables', 5); mergeRow(rLinksRow, 1, 12);
+    cell(rLinksRow, 13, null, 8, `=N${rSubInc}+N${rSubFdr}+N${rSubSt}+N${rSubVsd}`);
+    cell(rLinksRow, 14, 0, 8);
+    r += 1;
+
+    const rSwgBase = r;
+    rowH.set(rSwgBase, 24);
+    cell(rSwgBase, 1, 'TOTAL SWITCHBOARD BASE HEAT DISSIPATION (BUSBARS + ALL DEVICES + FRAME LINKS + AUX)', 12); mergeRow(rSwgBase, 1, 11);
+    cell(rSwgBase, 12, 'Base Total:', 12);
+    cell(rSwgBase, 13, null, 13, `=J${rBusTot}+M${rSubInc}+M${rSubFdr}+M${rSubSt}+M${rSubVsd}+M${rAuxRow}+M${rLinksRow}`);
+    cell(rSwgBase, 14, null, 14, `=M${rSwgBase}/1000`);
+    r += 1;
+
+    const rSwgMargin = r;
+    rowH.set(rSwgMargin, 22);
+    cell(rSwgMargin, 1, 'HVAC / Future Safety Margin (%)', 5); mergeRow(rSwgMargin, 1, 11);
+    cell(rSwgMargin, 12, 'Margin %:', 5);
+    cell(rSwgMargin, 13, marginPct, 7);
+    cell(rSwgMargin, 14, '%', 4);
+    r += 1;
+
+    const rSwgDesign = r;
+    rowH.set(rSwgDesign, 24);
+    cell(rSwgDesign, 1, 'SWITCHBOARD DESIGN HEAT OUTPUT (INCLUDING SAFETY / FUTURE MARGIN)', 12); mergeRow(rSwgDesign, 1, 11);
+    cell(rSwgDesign, 12, 'Design Total:', 12);
+    cell(rSwgDesign, 13, null, 13, `=M${rSwgBase}*(1+M${rSwgMargin}/100)`);
+    cell(rSwgDesign, 14, null, 14, `=M${rSwgDesign}/1000`);
+    r += 2;
+
+    // =========================================================================
+    // SECTION 4: SWITCHROOM DATA INPUTS, V_req, ACH, V_nat, RHO, CP & SOURCES
+    // =========================================================================
+    rowH.set(r, 24);
+    cell(r, 1, '4. SWITCHROOM COOLING & VENTILATION INPUTS, STEP-BY-STEP CALCULATIONS & REFERENCED SOURCES', 2);
+    mergeRow(r, 1, maxColSpan);
+    r += 1;
+    rowH.set(r, 24);
+    cell(r, 1, 'Parameter / Calculation Step', 3); mergeRow(r, 1, 3);
+    cell(r, 4, 'Value / Formula', 3);
+    cell(r, 5, 'Units', 3);
+    cell(r, 6, 'Governing Equation & Explanation', 3); mergeRow(r, 6, 9);
+    cell(r, 10, 'Reference / Where Information Came From', 3); mergeRow(r, 10, 14);
+    r += 1;
+
+    const rm = project.room || {};
+    const rRmL = r;
+    const rRmW = r + 1;
+    const rRmH = r + 2;
+    const rTamb = r + 3;
+    const rTmax = r + 4;
+    const rAlouv = r + 5;
+    const rHstk = r + 6;
+    const rCd = r + 7;
+    const rGrav = r + 8;
+    const rCp = r + 9;
+    const rAuxRm = r + 10;
+    const rVol = r + 11;
+    const rDt = r + 12;
+    const rTmean = r + 13;
+    const rRho = r + 14;
+    const rQdes = r + 15;
+    const rVm3s = r + 16;
+    const rVls = r + 17;
+    const rVm3h = r + 18;
+    const rVcfm = r + 19;
+    const rAch = r + 20;
+    const rAeff = r + 21;
+    const rVnats = r + 22;
+    const rVnath = r + 23;
+    const rQnat = r + 24;
+    const rTnat = r + 25;
+    const rVerd = r + 26;
+
+    const auxTotalKW = Number(((rv.auxEquipKW || 0) + (rv.otherHeatKW || 0)).toFixed(3));
+    const roomRows = [
+      [rRmL, 'Switchroom Internal Length (L)', Number(rm.lengthM || 5), 7, 'm', 'Switchroom clear internal length', 'Project Architectural / Switchroom GA Drawing'],
+      [rRmW, 'Switchroom Internal Width (W)', Number(rm.widthM || 5), 7, 'm', 'Switchroom clear internal width', 'Project Architectural / Switchroom GA Drawing'],
+      [rRmH, 'Switchroom Internal Height (H)', Number(rm.heightM || 3.5), 7, 'm', 'Switchroom floor-to-ceiling clear height', 'Project Architectural / Switchroom GA Drawing'],
+      [rTamb, 'External / Supply Air Temperature (T_amb)', Number(rm.ambientTempC != null ? rm.ambientTempC : 25), 7, '°C', 'Design summer outside / supply air inlet temperature', 'CIBSE Guide A Table 2.5 External Summer Design Temp / Site Basis'],
+      [rTmax, 'Maximum Allowable Switchroom Temperature (T_max)', Number(rm.maxRoomTempC != null ? rm.maxRoomTempC : 35), 7, '°C', 'Maximum room ambient before switchgear derating applies', 'BS EN / IEC 61439-1 §7.1.1 (35 °C 24h mean / 40 °C peak)'],
+      [rAlouv, 'Natural Ventilation Louver Free Area — Each Low & High (A_louver)', Number(rm.louverFreeAreaM2 != null ? rm.louverFreeAreaM2 : 0.5), 7, 'm²', 'Net aerodynamic free area of inlet and exhaust louver banks', 'Louver Manufacturer Schedule (~50% of gross weather-louver face area)'],
+      [rHstk, 'Vertical Stack Height Between Inlet & Exhaust Louvers (H_stack)', Number(rm.stackHeightM != null ? rm.stackHeightM : 2.5), 7, 'm', 'Centre-to-centre vertical distance between low inlet & high outlet', 'Switchroom Elevation Drawing / CIBSE AM10 §4.3'],
+      [rCd, 'Louver Orifice Discharge Coefficient (C_d)', Number(rm.dischargeCoeff != null ? rm.dischargeCoeff : 0.6), 7, '-', 'Aerodynamic pressure-loss discharge coefficient across louver', 'CIBSE AM10 Natural Ventilation §4.3 (Standard sharp-edged orifice = 0.60)'],
+      [rGrav, 'Standard Gravitational Acceleration (g)', 9.81, 9, 'm/s²', 'Physical constant driving thermal stack buoyancy', 'SI Standard Acceleration of Gravity (9.80665 m/s²)'],
+      [rCp, 'Specific Heat Capacity of Dry Air (c_p)', 1.005, 10, 'kJ/(kg·K)', 'Isobaric specific heat capacity of dry air at 20–40 °C', 'CIBSE Guide A Table 4.1 / ASHRAE Fundamentals (1.005 kJ/kg·K)'],
+      [rAuxRm, 'Additional Switchroom Heat Gains (Dist Fuseboards, Transformers, Lighting)', auxTotalKW, 10, 'kW', 'Other sensible heat dissipated inside the same switchroom envelope', 'Switchroom Equipment Schedule (Dist Boards / Tx / UPS / Lighting)'],
+      [rVol, 'Switchroom Air Volume (V_room)', null, 8, 'm³', 'V_room = L × W × H', 'Geometric Room Volume', `=D${rRmL}*D${rRmW}*D${rRmH}`],
+      [rDt, 'Allowable Air Temperature Rise (ΔT)', null, 8, 'K (°C)', 'ΔT = T_max − T_amb', 'Permissible cooling air temperature pick-up across switchroom', `=D${rTmax}-D${rTamb}`],
+      [rTmean, 'Mean Switchroom Air Temperature (T_mean)', null, 8, '°C', 'T_mean = (T_amb + T_max) / 2', 'Average air temperature for psychrometric density evaluation', `=(D${rTamb}+D${rTmax})/2`],
+      [rRho, 'Air Density at Mean Temperature (ρ_air)', null, 10, 'kg/m³', 'ρ_air = 353 / (T_mean + 273.15)  [from P / (R_specific · T_K)]', 'Ideal Gas Law at 101.325 kPa, R_air = 287.05 J/(kg·K) (CIBSE Guide A)', `=353/(D${rTmean}+273.15)`],
+      [rQdes, 'Total Switchroom Design Heat Load (Q_design)', null, 10, 'kW', 'Q_design = Switchboard Design kW (Sec 3.5) + Additional Room Heat', 'Total sensible heat load to be rejected by ventilation/cooling', `=(M${rSwgDesign}/1000)+D${rAuxRm}`],
+      [rVm3s, 'Required Cooling Airflow Rate (V_req — m³/s)', null, 10, 'm³/s', 'V_req = Q_design / (ρ_air × c_p × ΔT)', 'CIBSE Guide A Sensible Steady-State Heat Balance Equation', `=IF(D${rDt}>0.5,D${rQdes}/(D${rRho}*D${rCp}*D${rDt}),0)`],
+      [rVls, 'Required Cooling Airflow Rate (V_req — L/s)', null, 11, 'L/s', 'V_req (L/s) = V_req (m³/s) × 1,000', 'UK HVAC Fan Sizing Standard Unit (Litres per Second)', `=D${rVm3s}*1000`],
+      [rVm3h, 'Required Cooling Airflow Rate (V_req — m³/h)', null, 11, 'm³/h', 'V_req (m³/h) = V_req (m³/s) × 3,600', 'Hourly Volumetric Airflow for ACH & Extract Fan Curves', `=D${rVm3s}*3600`],
+      [rVcfm, 'Required Cooling Airflow Rate (V_req — CFM)', null, 11, 'CFM', 'V_req (CFM) = V_req (m³/h) × 0.58858', 'ASHRAE Imperial Airflow Equivalent (Cubic Feet per Minute)', `=D${rVm3h}*0.58858`],
+      [rAch, 'Required Air Change Rate per Hour (ACH)', null, 9, '1/h (ACH)', 'ACH = V_req (m³/h) / V_room (m³)', 'CIBSE Guide B2 Switchroom Ventilation Benchmarks (≤6 Nat, ≤20 Mech)', `=IF(D${rVol}>0,D${rVm3h}/D${rVol},0)`],
+      [rAeff, 'Effective Series Stack Louver Area (A_eff)', null, 10, 'm²', 'A_eff = A_louver / √2  [for two equal openings A_1 = A_2 in series]', 'CIBSE AM10 §4.3 Series Orifice Combination: 1/A_eff² = 1/A_1² + 1/A_2²', `=D${rAlouv}/SQRT(2)`],
+      [rVnats, 'Natural Stack Buoyancy Airflow (V_nat — m³/s)', null, 10, 'm³/s', 'V_nat = C_d × A_eff × √[ 2 · g · H_stack · ΔT / (T_amb + 273.15) ]', 'CIBSE AM10 Eq. 4.7 Thermal Buoyancy Stack-Effect Equation', `=IF(D${rDt}>0.5,D${rCd}*D${rAeff}*SQRT(2*D${rGrav}*D${rHstk}*D${rDt}/(D${rTamb}+273.15)),0)`],
+      [rVnath, 'Natural Stack Buoyancy Airflow (V_nat — m³/h)', null, 11, 'm³/h', 'V_nat (m³/h) = V_nat (m³/s) × 3,600', 'CIBSE AM10 Hourly Natural Stack Airflow', `=D${rVnats}*3600`],
+      [rQnat, 'Natural Ventilation Heat Rejection Capacity (Q_nat)', null, 9, 'kW', 'Q_nat = V_nat (m³/s) × ρ_air × c_p × ΔT', 'Maximum sensible heat rejectable by natural louvers alone at T_max', `=D${rVnats}*D${rRho}*D${rCp}*D${rDt}`],
+      [rTnat, 'Est. Steady Room Temp Under Natural Louvers Alone (T_nat)', null, 8, '°C', 'T_nat = T_amb + [ Q_design / (C_d·A_eff·ρ·c_p·√(2·g·H/(T_amb+273.15))) ]^(2/3)', 'CIBSE AM10 Equilibrium Room Temperature without Mechanical Fans', `=IF(AND(D${rQdes}>0,D${rAeff}>0,D${rHstk}>0),D${rTamb}+(D${rQdes}/(D${rCd}*D${rAeff}*D${rRho}*D${rCp}*SQRT(2*D${rGrav}*D${rHstk}/(D${rTamb}+273.15))))^(2/3),D${rTamb})`],
+    ];
+
+    roomRows.forEach(([rr, pLbl, pVal, pSt, pUnit, pEq, pRef, pForm]) => {
+      const isHighlight = rr === rQdes || rr === rVls || rr === rAch || rr === rQnat;
+      cell(rr, 1, pLbl, isHighlight ? 12 : 5); mergeRow(rr, 1, 3);
+      if (pForm) cell(rr, 4, null, isHighlight ? 13 : pSt, pForm);
+      else cell(rr, 4, pVal, pSt);
+      cell(rr, 5, pUnit, isHighlight ? 12 : 4);
+      cell(rr, 6, pEq, 4); mergeRow(rr, 6, 9);
+      cell(rr, 10, pRef, 4); mergeRow(rr, 10, 14);
+    });
+
+    rowH.set(rVerd, 26);
+    cell(rVerd, 1, 'ENGINEERING VENTILATION & COOLING VERDICT', 12); mergeRow(rVerd, 1, 3);
+    cell(
+      rVerd,
+      4,
+      null,
+      16,
+      `=IF(D${rDt}<=2,"ACTIVE COOLING (DX / CHILLED WATER AC) REQUIRED — Ambient too close to T_max",IF(AND(D${rVnath}>=D${rVm3h},D${rAch}<=6),"NATURAL VENTILATION SUFFICIENT (Verify louver free area & dampers)",IF(AND(D${rAch}<=20,D${rDt}>=5),"MECHANICAL VENTILATION (FORCED EXTRACT / SUPPLY FANS) REQUIRED","ACTIVE COOLING (AIR CONDITIONING) RECOMMENDED — High ACH / Narrow ΔT")))`
+    );
+    mergeRow(rVerd, 4, 9);
+    cell(rVerd, 10, 'CIBSE Guide A & Guide B2 Switchroom Cooling Decision Criteria', 12); mergeRow(rVerd, 10, 14);
+
+    const widths = [24, 34, 26, 28, 12, 12, 12, 15, 13, 13, 14, 10, 16, 16];
+    while (widths.length < maxColSpan) widths.push(24);
+
+    const sheetXml = makeSheetXml(rows, widths, merges, rowH);
+    const stylesXml = buildSimplifiedStylesXml();
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`;
+
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="${NS_MAIN}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Basic_Heat_Loss_Calc" sheetId="1" r:id="rId1"/>
+  </sheets>
+  <calcPr calcId="191029" fullCalcOnLoad="1"/>
+</workbook>`;
+
+    const wbRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+    const enc = new TextEncoder();
+    const mkEntry = (name, str) => {
+      const data = enc.encode(str);
+      const nameBytes = enc.encode(name);
+      return { name, nameBytes, flags: 0, method: 0, modTime: 0, modDate: 0x5421, crc: crc32(data), compSize: data.length, uncompSize: data.length, extAttr: 0, compData: data };
+    };
+    return buildZip([
+      mkEntry('[Content_Types].xml', contentTypesXml),
+      mkEntry('_rels/.rels', rootRelsXml),
+      mkEntry('xl/workbook.xml', workbookXml),
+      mkEntry('xl/_rels/workbook.xml.rels', wbRelsXml),
+      mkEntry('xl/styles.xml', stylesXml),
+      mkEntry('xl/worksheets/sheet1.xml', sheetXml),
+    ]);
+  }
+
+  function exportBasicHeatCalcExcel(project) {
+    const bytes = buildBasicHeatCalcXlsxBytes(project);
+    const blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const base = (project.meta && project.meta.projectNumber ? project.meta.projectNumber : 'Switchgear').replace(/[^a-zA-Z0-9_-]/g, '_');
+    a.download = `${base}_Basic_Heat_Calc.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return bytes.length;
+  }
+
   return {
     buildXlsxBytes,
     exportExcelWorkbook,
     buildSimplifiedAuditXlsxBytes,
     exportSimplifiedAuditExcel,
+    buildBasicHeatCalcXlsxBytes,
+    exportBasicHeatCalcExcel,
   };
 })();

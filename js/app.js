@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '4.2.1';
+  const APP_VERSION = '4.3.0';
 
   function loadInitialProject() {
     try {
@@ -1916,13 +1916,74 @@
 
       ${
         !isSpacer
-          ? `<div class="insp-section">
-              <div class="insp-section-title">Device Frame, Rating &amp; Loss Data (P_op = P_fix + P_n·(Iop/In)²)</div>
+          ? (() => {
+              const fuseCatalog = window.SGCatalog.HRC_FUSE_CATALOG || [];
+              const frameCatalog = window.SGCatalog.SWITCH_FRAME_SIZES || [];
+              const compPresets = window.SGCatalog.COMPARTMENT_SIZE_PRESETS || [];
+              const curFuseId = tier.fuseLinkId || (tier.category === 'HRC Fuse-Switch' ? tier.templateId : 'none');
+              const curFuseObj = fuseCatalog.find((f) => f.id === curFuseId) || null;
+              const curFrameSpec = window.SGCatalog.getSwitchFrameSpec
+                ? window.SGCatalog.getSwitchFrameSpec(tier.switchFrameA || tier.ratedCurrentA)
+                : { frameA: tier.ratedCurrentA, csaMm2: 70, wBase3P: 12 };
+              const curFrameA = Number(tier.switchFrameA || curFrameSpec.frameA);
+              const matchedCompPreset = compPresets.find((p) => p.heightMm === Number(tier.heightMm));
+
+              return `<div class="insp-section">
+              <div class="insp-section-title">Independent Fuse, Frame &amp; Compartment Sizing</div>
               <div class="field" style="margin-bottom:6px;">
-                <label>Frame Size / Enclosure Format</label>
-                <input type="text" id="t-frame-size" value="${esc(tier.frameSize || tier.modelSeries || '')}" placeholder="e.g. NH00 (3P), 250A Frame, 1P DIN (230V)" />
-                <span class="field-hint">Editable frame size (e.g. 250A Frame with 160A trip/fuse rating)</span>
+                <label>1. Fuse Link Size (Drives Fuse Resistance &amp; I²R Loss)</label>
+                <select id="t-fuse-size">
+                  <option value="none" ${!curFuseObj ? 'selected' : ''}>None / Unfused (Circuit Breaker or Contactor Only)</option>
+                  ${fuseCatalog
+                    .map(
+                      (f) =>
+                        `<option value="${esc(f.id)}" ${curFuseObj && curFuseObj.id === f.id ? 'selected' : ''}>${f.amps}A — Eaton ${esc(f.part)} (${f.size} · ${f.wLink}W/link · R=${f.rFuseMilliOhm.toFixed(2)} mΩ)</option>`
+                    )
+                    .join('')}
+                </select>
+                <span class="field-hint">${curFuseObj ? `Active fuse: ${curFuseObj.part} (${curFuseObj.wLink} W/phase @ ${curFuseObj.amps}A, R_fuse = ${curFuseObj.rFuseMilliOhm.toFixed(2)} mΩ)` : 'Optional: add/change HRC fuse links independently of switch frame'}</span>
               </div>
+
+              <div class="form-grid" style="margin-bottom:6px;">
+                <div class="field">
+                  <label>2. Switch / Device Frame Size</label>
+                  <select id="t-switch-frame">
+                    ${frameCatalog
+                      .map(
+                        (fr) =>
+                          `<option value="${fr.frameA}" ${fr.frameA === curFrameA ? 'selected' : ''}>${esc(fr.label)}</option>`
+                      )
+                      .join('')}
+                  </select>
+                  <span class="field-hint">Drives Cu take-off links (${curFrameSpec.csaMm2} mm²) &amp; switch contacts</span>
+                </div>
+                <div class="field">
+                  <label>3. Compartment Size (Form 4 T7)</label>
+                  <select id="t-comp-preset">
+                    ${!matchedCompPreset ? `<option value="${tier.heightMm}" selected>Custom — ${tier.heightMm} mm</option>` : ''}
+                    ${compPresets
+                      .map(
+                        (cp) =>
+                          `<option value="${cp.heightMm}" ${cp.heightMm === Number(tier.heightMm) ? 'selected' : ''}>${esc(cp.label)}</option>`
+                      )
+                      .join('')}
+                  </select>
+                  <span class="field-hint">Drives VBB busbar dropper length (${tier.heightMm} mm)</span>
+                </div>
+              </div>
+
+              <div class="insp-section-title" style="margin-top:6px;">Device Rating &amp; Loss Data (P_op = P_fix + P_n·(Iop/In)²)</div>
+              <div class="field" style="margin-bottom:6px;">
+                <label>Frame / Series Label</label>
+                <input type="text" id="t-frame-size" value="${esc(tier.frameSize || tier.modelSeries || '')}" placeholder="e.g. 250A Frame (125A NH02 Fuse)" />
+                <span class="field-hint">Editable label shown on schedules &amp; reports</span>
+              </div>`;
+            })()
+          : ''
+      }
+      ${
+        !isSpacer
+          ? `<div>
               <div class="form-grid-3">
                 <div class="field">
                   ${lbl('Rated In (A)', 'tier.in')}
@@ -1989,7 +2050,7 @@
                   </div>
                 </div>
               </div>
-            </div>`
+            </div></div>`
           : ''
       }
     `;
@@ -2019,6 +2080,78 @@
       renderAll();
     });
     on('t-height', 'change', (e) => { pushUndo(); tier.heightMm = Math.max(120, Number(e.target.value) || 250); renderAll(); });
+    on('t-comp-preset', 'change', (e) => {
+      pushUndo();
+      tier.heightMm = Math.max(120, Number(e.target.value) || 250);
+      renderAll();
+    });
+    on('t-fuse-size', 'change', (e) => {
+      const fVal = e.target.value;
+      const fuseCat = window.SGCatalog.HRC_FUSE_CATALOG || [];
+      pushUndo();
+      if (fVal === 'none') {
+        tier.fuseLinkId = 'none';
+        if (Array.isArray(tier.subComponents)) {
+          tier.subComponents = tier.subComponents.filter(
+            (sc) => sc.kind !== 'fuse_links' && !/HRC Links/i.test(sc.name || '')
+          );
+          if (tier.subComponents.length === 0) tier.subComponents = null;
+          else {
+            tier.ratedLossW = Math.round(tier.subComponents.reduce((a, b) => a + (Number(b.ratedLossW) || 0), 0) * 10) / 10;
+            tier.fixedLossW = Math.round(tier.subComponents.reduce((a, b) => a + (Number(b.fixedLossW) || 0), 0) * 10) / 10;
+          }
+        }
+      } else {
+        const f = fuseCat.find((x) => x.id === fVal);
+        if (f) {
+          tier.fuseLinkId = f.id;
+          const is1P = tier.phases === '1P';
+          const nLinks = is1P ? 1 : 3;
+          const linksW = Math.round(f.wLink * nLinks * 10) / 10;
+          if (!Array.isArray(tier.subComponents) || tier.subComponents.length === 0) {
+            // Convert single-block device into sub-components + added HRC fuse links
+            tier.subComponents = [
+              { kind: 'fuse_links', name: `${nLinks}× Eaton ${f.part} HRC Links (${f.wLink}W ea)`, ratedCurrentA: f.amps, ratedLossW: linksW, fixedLossW: 0 },
+              { kind: 'main_device', name: `${tier.category || 'Device'} Main Poles / Contacts`, ratedCurrentA: tier.switchFrameA || tier.ratedCurrentA, ratedLossW: tier.ratedLossW || 0, fixedLossW: tier.fixedLossW || 0, lossModel: tier.lossModel },
+            ];
+          } else {
+            const idx = tier.subComponents.findIndex((sc) => sc.kind === 'fuse_links' || /HRC Links/i.test(sc.name || ''));
+            const fuseSc = { kind: 'fuse_links', name: `${nLinks}× Eaton ${f.part} HRC Links (${f.wLink}W ea)`, ratedCurrentA: f.amps, ratedLossW: linksW, fixedLossW: 0 };
+            if (idx >= 0) tier.subComponents[idx] = fuseSc;
+            else tier.subComponents.unshift(fuseSc);
+          }
+          if (tier.category === 'HRC Fuse-Switch') {
+            tier.ratedCurrentA = f.amps;
+          }
+          tier.ratedLossW = Math.round(tier.subComponents.reduce((a, b) => a + (Number(b.ratedLossW) || 0), 0) * 10) / 10;
+          tier.fixedLossW = Math.round(tier.subComponents.reduce((a, b) => a + (Number(b.fixedLossW) || 0), 0) * 10) / 10;
+          const frA = tier.switchFrameA || (window.SGCatalog.getSwitchFrameSpec ? window.SGCatalog.getSwitchFrameSpec(Math.max(f.amps, tier.ratedCurrentA)).frameA : tier.ratedCurrentA);
+          tier.frameSize = `${frA}A Frame (${f.amps}A ${f.size} Fuse)`;
+        }
+      }
+      renderAll();
+    });
+    on('t-switch-frame', 'change', (e) => {
+      const frA = Math.max(16, Number(e.target.value) || 160);
+      const frSpec = window.SGCatalog.getSwitchFrameSpec ? window.SGCatalog.getSwitchFrameSpec(frA) : { frameA: frA, wBase3P: 12 };
+      pushUndo();
+      tier.switchFrameA = frSpec.frameA;
+      if (Array.isArray(tier.subComponents)) {
+        const swIdx = tier.subComponents.findIndex(
+          (sc) => sc.kind === 'switch_frame' || /Fuse-Switch|Base Contacts/i.test(sc.name || '')
+        );
+        if (swIdx >= 0) {
+          tier.subComponents[swIdx].name = `${frSpec.frameA}A Fuse-Switch Frame Contacts (3P)`;
+          tier.subComponents[swIdx].ratedCurrentA = frSpec.frameA;
+          tier.subComponents[swIdx].ratedLossW = frSpec.wBase3P;
+          tier.ratedLossW = Math.round(tier.subComponents.reduce((a, b) => a + (Number(b.ratedLossW) || 0), 0) * 10) / 10;
+        }
+      }
+      const fuseCat = window.SGCatalog.HRC_FUSE_CATALOG || [];
+      const curF = fuseCat.find((x) => x.id === tier.fuseLinkId);
+      tier.frameSize = curF ? `${frSpec.frameA}A Frame (${curF.amps}A ${curF.size} Fuse)` : `${frSpec.frameA}A Frame`;
+      renderAll();
+    });
     on('t-frame-size', 'change', (e) => { pushUndo(); tier.frameSize = e.target.value.trim(); renderAll(); });
     on('t-in', 'change', (e) => { pushUndo(); tier.ratedCurrentA = Math.max(1, Number(e.target.value) || 100); renderAll(); });
     on('t-pn', 'change', (e) => { pushUndo(); tier.ratedLossW = Math.max(0, Number(e.target.value) || 0); renderAll(); });
@@ -2077,6 +2210,8 @@
       tier.manufacturer = c.manufacturer || 'Generic IEC';
       tier.modelSeries = c.modelSeries || '';
       tier.frameSize = c.frameSize || c.modelSeries || '';
+      tier.fuseLinkId = c.fuseLinkId || (c.category === 'HRC Fuse-Switch' ? c.id : 'none');
+      tier.switchFrameA = c.switchFrameA || (window.SGCatalog.getSwitchFrameSpec ? window.SGCatalog.getSwitchFrameSpec(c.ratedCurrentA).frameA : c.ratedCurrentA);
       tier.sourceRef = c.sourceRef || '';
       tier.sourceUrl = c.sourceUrl || '';
       tier.role = c.role || 'feeder';
@@ -3144,6 +3279,7 @@
             <button id="rep-btn-print" class="btn btn-sm btn-primary">🖨 Print / Save PDF</button>
             <button id="rep-btn-dl-word" class="btn btn-sm btn-primary" title="Download formatted Engineering Calculation Note (.doc for Microsoft Word) matching Section 6.1 / 6.2 / Appendix A">📝 Download Word (.doc)</button>
             <button id="rep-btn-dl-xlsx" class="btn btn-sm btn-primary">📊 Download Excel (.xlsx)</button>
+            <button id="rep-btn-dl-basic-xlsx" class="btn btn-sm btn-primary" title="Export Basic Single-Sheet Vertical Excel: GA -> Busbars -> Devices (incl. Star-Delta & VSD breakdown) -> Room Cooling & References">📋 Basic Excel (.xlsx)</button>
             <button id="rep-btn-dl-simple-xlsx" class="btn btn-sm btn-secondary" title="Export freely editable 3-sheet Simplified Audit Excel (GA + Kirchhoff Map, Busbar Breakdown, Devices/DOL/VSD Breakdown)">📑 Simplified Audit (.xlsx)</button>
             <button id="rep-btn-copy" class="btn btn-sm btn-secondary">📋 Copy ${rcfg.outputFormat === 'markdown' ? 'Markdown' : 'Text Summary'}</button>
             <button id="rep-btn-dl-html" class="btn btn-sm btn-secondary">⬇ Download HTML</button>
@@ -3203,6 +3339,15 @@
       setTimeout(() => (btn.textContent = orig), 1800);
     });
     document.getElementById('rep-btn-dl-xlsx').addEventListener('click', () => triggerExcelWorkbookExport(document.getElementById('rep-btn-dl-xlsx')));
+    const repBasicXlsx = document.getElementById('rep-btn-dl-basic-xlsx');
+    if (repBasicXlsx) {
+      repBasicXlsx.addEventListener('click', () => {
+        window.SGXlsxExport.exportBasicHeatCalcExcel(project);
+        const orig = repBasicXlsx.textContent;
+        repBasicXlsx.textContent = '✓ Basic Excel Exported!';
+        setTimeout(() => (repBasicXlsx.textContent = orig), 2000);
+      });
+    }
     const repSimpXlsx = document.getElementById('rep-btn-dl-simple-xlsx');
     if (repSimpXlsx) {
       repSimpXlsx.addEventListener('click', () => {
@@ -4291,6 +4436,21 @@
 
     const btnXlsx = document.getElementById('btn-export-xlsx');
     if (btnXlsx) btnXlsx.addEventListener('click', () => triggerExcelWorkbookExport(btnXlsx));
+
+    const btnBasicXlsx = document.getElementById('btn-export-basic-xlsx');
+    if (btnBasicXlsx) {
+      btnBasicXlsx.addEventListener('click', () => {
+        try {
+          window.SGXlsxExport.exportBasicHeatCalcExcel(project);
+          const orig = btnBasicXlsx.textContent;
+          btnBasicXlsx.textContent = '✓ Basic Excel Exported!';
+          setTimeout(() => (btnBasicXlsx.textContent = orig), 2000);
+        } catch (err) {
+          console.error('Basic Excel export failed:', err);
+          alert('Basic Excel export failed: ' + err.message);
+        }
+      });
+    }
 
     const btnSimpXlsx = document.getElementById('btn-export-simple-xlsx');
     if (btnSimpXlsx) {

@@ -397,13 +397,24 @@ window.SGPhysics = (function () {
           : calcDeviceLoss(tier, iOp, voltageV, isActive);
 
         // Take-off tail + bolted joint loss for outgoing feeders & interconnectors
-        // Single-phase (1P) circuits use 2 conductors (1 Phase + 1 Neutral); 3P circuits use 3 phases (+ optional N)
+        // If switchFrameA is explicitly chosen on the tier (e.g. 250A Frame for a 125A fuse),
+        // the compartment internal copper links / tails use that frame's copper cross-section!
         let takeoffLossW = 0;
         if (isActive && iOp > 0 && tier.role !== 'incomer' && tier.role !== 'bus_coupler' && tier.role !== 'spacer') {
-          const takeoffRes = calcBusbarResistance(
-            tier.takeoffBusbar || vbbSpec,
-            freqHz
-          );
+          let linkBusSpec = tier.takeoffBusbar || null;
+          if (!linkBusSpec && tier.switchFrameA && window.SGCatalog && window.SGCatalog.getSwitchFrameSpec) {
+            const fSpec = window.SGCatalog.getSwitchFrameSpec(tier.switchFrameA);
+            linkBusSpec = {
+              material: (vbbSpec && vbbSpec.material) || 'cu_100',
+              barsPerPhase: fSpec.bars,
+              widthMm: fSpec.wMm,
+              thicknessMm: fSpec.tMm,
+              operatingTempC: (vbbSpec && vbbSpec.operatingTempC) || 70,
+              acFactorMode: 'manual',
+              manualSFactor: 1.05,
+            };
+          }
+          const takeoffRes = calcBusbarResistance(linkBusSpec || vbbSpec, freqHz);
           if (tier.phases === '1P' || tier.phases === '2P') {
             const tailLoss = 2 * iOp * iOp * takeoffRes.rAcT * takeoffTailM;
             const jointLoss = 2 * iOp * iOp * jointR_ohm; // 2-wire L+N (1P or 2P DP) joints

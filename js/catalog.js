@@ -531,6 +531,96 @@ window.SGCatalog = (function () {
     };
   }
 
+  /**
+   * Switch / Device Frame Sizes — Determines internal copper link / tail cross-section (mm²)
+   * and fuse-switch base contact dissipation (3P W at frame rating).
+   * Fitting a smaller fuse into a larger switch frame (e.g. 125A fuse in 250A frame) reduces
+   * both switch contact loss and compartment take-off copper link resistance.
+   */
+  const SWITCH_FRAME_SIZES = [
+    { frameA: 32,   label: '32 A Frame (10 mm² Cu links)',    csaMm2: 10,   bars: 1, wMm: 10,  tMm: 1,  wBase3P: 2.4 },
+    { frameA: 63,   label: '63 A Frame (16 mm² Cu links)',    csaMm2: 16,   bars: 1, wMm: 16,  tMm: 1,  wBase3P: 4.5 },
+    { frameA: 100,  label: '100 A Frame (35 mm² Cu links)',   csaMm2: 35,   bars: 1, wMm: 15,  tMm: 2.5, wBase3P: 7.5 },
+    { frameA: 160,  label: '160 A Frame (70 mm² Cu links)',   csaMm2: 70,   bars: 1, wMm: 20,  tMm: 3.5, wBase3P: 12.0 },
+    { frameA: 250,  label: '250 A Frame (120 mm² Cu links)',  csaMm2: 120,  bars: 1, wMm: 25,  tMm: 5,   wBase3P: 18.0 },
+    { frameA: 400,  label: '400 A Frame (240 mm² Cu bars)',   csaMm2: 240,  bars: 1, wMm: 40,  tMm: 6,   wBase3P: 25.0 },
+    { frameA: 630,  label: '630 A Frame (300 mm² Cu bars)',   csaMm2: 300,  bars: 1, wMm: 50,  tMm: 6,   wBase3P: 36.0 },
+    { frameA: 800,  label: '800 A Frame (480 mm² Cu bars)',   csaMm2: 480,  bars: 1, wMm: 60,  tMm: 8,   wBase3P: 48.0 },
+    { frameA: 1250, label: '1250 A Frame (900 mm² Cu bars)',  csaMm2: 900,  bars: 2, wMm: 75,  tMm: 6,   wBase3P: 75.0 },
+    { frameA: 1600, label: '1600 A Frame (1280 mm² Cu bars)', csaMm2: 1280, bars: 2, wMm: 80,  tMm: 8,   wBase3P: 95.0 },
+    { frameA: 2000, label: '2000 A Frame (1600 mm² Cu bars)', csaMm2: 1600, bars: 2, wMm: 80,  tMm: 10,  wBase3P: 115.0 },
+    { frameA: 2500, label: '2500 A Frame (2000 mm² Cu bars)', csaMm2: 2000, bars: 2, wMm: 100, tMm: 10,  wBase3P: 135.0 },
+    { frameA: 3200, label: '3200 A Frame (3000 mm² Cu bars)', csaMm2: 3000, bars: 3, wMm: 100, tMm: 10,  wBase3P: 175.0 },
+    { frameA: 4000, label: '4000 A Frame (4000 mm² Cu bars)', csaMm2: 4000, bars: 4, wMm: 100, tMm: 10,  wBase3P: 215.0 },
+  ];
+
+  function getSwitchFrameSpec(frameAmps) {
+    const target = Math.max(16, Number(frameAmps) || 160);
+    for (let i = 0; i < SWITCH_FRAME_SIZES.length; i++) {
+      if (SWITCH_FRAME_SIZES[i].frameA >= target) return SWITCH_FRAME_SIZES[i];
+    }
+    return SWITCH_FRAME_SIZES[SWITCH_FRAME_SIZES.length - 1];
+  }
+
+  /**
+   * Standard UK Form 4 Type 7 Compartment Height Presets (directly drives Vertical Busbar segment lengths)
+   */
+  const COMPARTMENT_SIZE_PRESETS = [
+    { heightMm: 150, label: '150 mm — Compact MCB / Aux Tier' },
+    { heightMm: 200, label: '200 mm — Form 4 T7 Small (≤32A / Small DOL)' },
+    { heightMm: 250, label: '250 mm — Form 4 T7 100A Comp (40–63A Fuse / 15kW DOL)' },
+    { heightMm: 300, label: '300 mm — Form 4 T7 160A Comp (80–125A Fuse / 37kW DOL)' },
+    { heightMm: 350, label: '350 mm — Form 4 T7 250A Comp (160A Fuse / 55kW DOL)' },
+    { heightMm: 400, label: '400 mm — Form 4 T7 400A Comp (200–250A Fuse / Small VSD)' },
+    { heightMm: 450, label: '450 mm — Form 4 T7 630A Comp (315–400A Fuse / Star-Delta)' },
+    { heightMm: 550, label: '550 mm — Form 4 T7 Heavy Feeder (500–630A Fuse / Large S-D)' },
+    { heightMm: 650, label: '650 mm — Form 4 T7 800A / Mid-Range VSD' },
+    { heightMm: 750, label: '750 mm — Form 4 T7 1250A Incomer / ACB Cubicle' },
+    { heightMm: 900, label: '900 mm — Form 4 T7 2500–4000A ACB / High-Power VSD' },
+  ];
+
+  const HRC_FUSE_CATALOG = [
+      { id: 'hrc-2',      part: '2NHG000B',   size: 'NH000', amps: 2,    wLink: 3.9,   wBase: 0.6,  h: 160 },
+      { id: 'hrc-4',      part: '4NHG000B',   size: 'NH000', amps: 4,    wLink: 1.8,   wBase: 0.6,  h: 160 },
+      { id: 'hrc-6',      part: '6NHG000B',   size: 'NH000', amps: 6,    wLink: 2.0,   wBase: 0.9,  h: 160 },
+      { id: 'hrc-10',     part: '10NHG000B',  size: 'NH000', amps: 10,   wLink: 1.5,   wBase: 1.2,  h: 160 },
+      { id: 'hrc-16-000', part: '16NHG000B',  size: 'NH000', amps: 16,   wLink: 2.3,   wBase: 1.5,  h: 160 },
+      { id: 'hrc-16',     part: '16NHG0B',    size: 'NH0',   amps: 16,   wLink: 3.0,   wBase: 1.5,  h: 180 },
+      { id: 'hrc-20',     part: '20NHG000B',  size: 'NH000', amps: 20,   wLink: 2.6,   wBase: 1.8,  h: 160 },
+      { id: 'hrc-20-0',   part: '20NHG0B',    size: 'NH0',   amps: 20,   wLink: 3.5,   wBase: 1.8,  h: 200 },
+      { id: 'hrc-25',     part: '25NHG000B',  size: 'NH000', amps: 25,   wLink: 3.1,   wBase: 2.1,  h: 200 },
+      { id: 'hrc-32',     part: '32NHG000B',  size: 'NH000', amps: 32,   wLink: 3.4,   wBase: 2.4,  h: 200 },
+      { id: 'hrc-32-0',   part: '32NHG0B',    size: 'NH0',   amps: 32,   wLink: 4.8,   wBase: 2.4,  h: 200 },
+      { id: 'hrc-35',     part: '35NHG000B',  size: 'NH000', amps: 35,   wLink: 3.6,   wBase: 2.7,  h: 200 },
+      { id: 'hrc-40',     part: '40NHG000B',  size: 'NH000', amps: 40,   wLink: 3.9,   wBase: 3.0,  h: 200 },
+      { id: 'hrc-40-02',  part: '40NHG02B',   size: 'NH02',  amps: 40,   wLink: 5.0,   wBase: 3.0,  h: 250 },
+      { id: 'hrc-50',     part: '50NHG000B',  size: 'NH000', amps: 50,   wLink: 4.2,   wBase: 3.6,  h: 250 },
+      { id: 'hrc-63',     part: '63NHG000B',  size: 'NH000', amps: 63,   wLink: 4.6,   wBase: 4.5,  h: 250 },
+      { id: 'hrc-63-02',  part: '63NHG02B',   size: 'NH02',  amps: 63,   wLink: 5.5,   wBase: 4.5,  h: 250 },
+      { id: 'hrc-80',     part: '80NHG000B',  size: 'NH000', amps: 80,   wLink: 6.1,   wBase: 6.0,  h: 300 },
+      { id: 'hrc-80-02',  part: '80NHG02B',   size: 'NH02',  amps: 80,   wLink: 7.1,   wBase: 6.0,  h: 300 },
+      { id: 'hrc-100',    part: '100NHG000B', size: 'NH000', amps: 100,  wLink: 7.4,   wBase: 7.5,  h: 300 },
+      { id: 'hrc-125',    part: '125NHG00B',  size: 'NH00',  amps: 125,  wLink: 8.8,   wBase: 9.0,  h: 300 },
+      { id: 'hrc-125-02', part: '125NHG02B',  size: 'NH02',  amps: 125,  wLink: 12.0,  wBase: 9.0,  h: 300 },
+      { id: 'hrc-160',    part: '160NHG00B',  size: 'NH00',  amps: 160,  wLink: 10.0,  wBase: 12.0, h: 350 },
+      { id: 'hrc-160-02', part: '160NHG02B',  size: 'NH02',  amps: 160,  wLink: 12.3,  wBase: 12.0, h: 350 },
+      { id: 'hrc-200',    part: '200NHG1B',   size: 'NH1',   amps: 200,  wLink: 15.5,  wBase: 15.0, h: 400 },
+      { id: 'hrc-224',    part: '224NHG1B',   size: 'NH1',   amps: 224,  wLink: 17.5,  wBase: 16.5, h: 400 },
+      { id: 'fuse-250',   part: '250NHG1B',   size: 'NH1',   amps: 250,  wLink: 19.0,  wBase: 18.0, h: 400 },
+      { id: 'hrc-250-02', part: '250NHG02B',  size: 'NH02',  amps: 250,  wLink: 20.0,  wBase: 18.0, h: 400 },
+      { id: 'hrc-300',    part: '300NHG2B',   size: 'NH2',   amps: 300,  wLink: 22.5,  wBase: 20.0, h: 450 },
+      { id: 'hrc-315',    part: '315NHG2B',   size: 'NH2',   amps: 315,  wLink: 24.0,  wBase: 21.0, h: 450 },
+      { id: 'hrc-355',    part: '355NHG2B',   size: 'NH2',   amps: 355,  wLink: 27.0,  wBase: 23.0, h: 450 },
+      { id: 'fuse-400',   part: '400NHG2B',   size: 'NH2',   amps: 400,  wLink: 30.0,  wBase: 25.0, h: 450 },
+      { id: 'hrc-425',    part: '425NHG3B',   size: 'NH3',   amps: 425,  wLink: 33.0,  wBase: 27.0, h: 500 },
+      { id: 'hrc-500',    part: '500NHG3B',   size: 'NH3',   amps: 500,  wLink: 38.0,  wBase: 30.0, h: 550 },
+      { id: 'hrc-630',    part: '630NHG3B',   size: 'NH3',   amps: 630,  wLink: 47.0,  wBase: 36.0, h: 550 },
+      { id: 'hrc-710',    part: '710NHG4G',   size: 'NH4',   amps: 710,  wLink: 58.0,  wBase: 42.0, h: 600 },
+      { id: 'hrc-800',    part: '800NHG4G',   size: 'NH4',   amps: 800,  wLink: 68.0,  wBase: 48.0, h: 650 },
+      { id: 'hrc-1000',   part: '1000NHG4G',  size: 'NH4',   amps: 1000, wLink: 80.0,  wBase: 60.0, h: 700 },
+      { id: 'hrc-1250',   part: '1250NHG4G',  size: 'NH4',   amps: 1250, wLink: 108.0, wBase: 75.0, h: 750 },
+  ].map((f) => Object.assign({}, f, { rFuseMilliOhm: (f.wLink / (f.amps * f.amps)) * 1000 }));
+
   const RAW_DEVICE_TEMPLATES = [
     // =========================================================================
     // 1. ACBs — Air Circuit Breakers (Incomers, Interconnectors & Bus Couplers)
@@ -594,55 +684,18 @@ window.SGCatalog = (function () {
     // 3. HRC Fuse-Switches — Complete Eaton Bussmann NH gG Series (2A – 1250A)
     //    Source: Eaton Bussmann Data Sheet 10164 (500V AC gG)
     // =========================================================================
-    ...[
-      { id: 'hrc-2',      part: '2NHG000B',   size: 'NH000', amps: 2,    wLink: 3.9,   wBase: 0.6,  h: 160 },
-      { id: 'hrc-4',      part: '4NHG000B',   size: 'NH000', amps: 4,    wLink: 1.8,   wBase: 0.6,  h: 160 },
-      { id: 'hrc-6',      part: '6NHG000B',   size: 'NH000', amps: 6,    wLink: 2.0,   wBase: 0.9,  h: 160 },
-      { id: 'hrc-10',     part: '10NHG000B',  size: 'NH000', amps: 10,   wLink: 1.5,   wBase: 1.2,  h: 160 },
-      { id: 'hrc-16-000', part: '16NHG000B',  size: 'NH000', amps: 16,   wLink: 2.3,   wBase: 1.5,  h: 160 },
-      { id: 'hrc-16',     part: '16NHG0B',    size: 'NH0',   amps: 16,   wLink: 3.0,   wBase: 1.5,  h: 180 },
-      { id: 'hrc-20',     part: '20NHG000B',  size: 'NH000', amps: 20,   wLink: 2.6,   wBase: 1.8,  h: 160 },
-      { id: 'hrc-20-0',   part: '20NHG0B',    size: 'NH0',   amps: 20,   wLink: 3.5,   wBase: 1.8,  h: 200 },
-      { id: 'hrc-25',     part: '25NHG000B',  size: 'NH000', amps: 25,   wLink: 3.1,   wBase: 2.1,  h: 200 },
-      { id: 'hrc-32',     part: '32NHG000B',  size: 'NH000', amps: 32,   wLink: 3.4,   wBase: 2.4,  h: 200 },
-      { id: 'hrc-32-0',   part: '32NHG0B',    size: 'NH0',   amps: 32,   wLink: 4.8,   wBase: 2.4,  h: 200 },
-      { id: 'hrc-35',     part: '35NHG000B',  size: 'NH000', amps: 35,   wLink: 3.6,   wBase: 2.7,  h: 200 },
-      { id: 'hrc-40',     part: '40NHG000B',  size: 'NH000', amps: 40,   wLink: 3.9,   wBase: 3.0,  h: 200 },
-      { id: 'hrc-40-02',  part: '40NHG02B',   size: 'NH02',  amps: 40,   wLink: 5.0,   wBase: 3.0,  h: 250 },
-      { id: 'hrc-50',     part: '50NHG000B',  size: 'NH000', amps: 50,   wLink: 4.2,   wBase: 3.6,  h: 250 },
-      { id: 'hrc-63',     part: '63NHG000B',  size: 'NH000', amps: 63,   wLink: 4.6,   wBase: 4.5,  h: 250 },
-      { id: 'hrc-63-02',  part: '63NHG02B',   size: 'NH02',  amps: 63,   wLink: 5.5,   wBase: 4.5,  h: 250 },
-      { id: 'hrc-80',     part: '80NHG000B',  size: 'NH000', amps: 80,   wLink: 6.1,   wBase: 6.0,  h: 300 },
-      { id: 'hrc-80-02',  part: '80NHG02B',   size: 'NH02',  amps: 80,   wLink: 7.1,   wBase: 6.0,  h: 300 },
-      { id: 'hrc-100',    part: '100NHG000B', size: 'NH000', amps: 100,  wLink: 7.4,   wBase: 7.5,  h: 300 },
-      { id: 'hrc-125',    part: '125NHG00B',  size: 'NH00',  amps: 125,  wLink: 8.8,   wBase: 9.0,  h: 300 },
-      { id: 'hrc-125-02', part: '125NHG02B',  size: 'NH02',  amps: 125,  wLink: 12.0,  wBase: 9.0,  h: 300 },
-      { id: 'hrc-160',    part: '160NHG00B',  size: 'NH00',  amps: 160,  wLink: 10.0,  wBase: 12.0, h: 350 },
-      { id: 'hrc-160-02', part: '160NHG02B',  size: 'NH02',  amps: 160,  wLink: 12.3,  wBase: 12.0, h: 350 },
-      { id: 'hrc-200',    part: '200NHG1B',   size: 'NH1',   amps: 200,  wLink: 15.5,  wBase: 15.0, h: 400 },
-      { id: 'hrc-224',    part: '224NHG1B',   size: 'NH1',   amps: 224,  wLink: 17.5,  wBase: 16.5, h: 400 },
-      { id: 'fuse-250',   part: '250NHG1B',   size: 'NH1',   amps: 250,  wLink: 19.0,  wBase: 18.0, h: 400 },
-      { id: 'hrc-250-02', part: '250NHG02B',  size: 'NH02',  amps: 250,  wLink: 20.0,  wBase: 18.0, h: 400 },
-      { id: 'hrc-300',    part: '300NHG2B',   size: 'NH2',   amps: 300,  wLink: 22.5,  wBase: 20.0, h: 450 },
-      { id: 'hrc-315',    part: '315NHG2B',   size: 'NH2',   amps: 315,  wLink: 24.0,  wBase: 21.0, h: 450 },
-      { id: 'hrc-355',    part: '355NHG2B',   size: 'NH2',   amps: 355,  wLink: 27.0,  wBase: 23.0, h: 450 },
-      { id: 'fuse-400',   part: '400NHG2B',   size: 'NH2',   amps: 400,  wLink: 30.0,  wBase: 25.0, h: 450 },
-      { id: 'hrc-425',    part: '425NHG3B',   size: 'NH3',   amps: 425,  wLink: 33.0,  wBase: 27.0, h: 500 },
-      { id: 'hrc-500',    part: '500NHG3B',   size: 'NH3',   amps: 500,  wLink: 38.0,  wBase: 30.0, h: 550 },
-      { id: 'hrc-630',    part: '630NHG3B',   size: 'NH3',   amps: 630,  wLink: 47.0,  wBase: 36.0, h: 550 },
-      { id: 'hrc-710',    part: '710NHG4G',   size: 'NH4',   amps: 710,  wLink: 58.0,  wBase: 42.0, h: 600 },
-      { id: 'hrc-800',    part: '800NHG4G',   size: 'NH4',   amps: 800,  wLink: 68.0,  wBase: 48.0, h: 650 },
-      { id: 'hrc-1000',   part: '1000NHG4G',  size: 'NH4',   amps: 1000, wLink: 80.0,  wBase: 60.0, h: 700 },
-      { id: 'hrc-1250',   part: '1250NHG4G',  size: 'NH4',   amps: 1250, wLink: 108.0, wBase: 75.0, h: 750 },
-    ].map((f) => {
+    ...HRC_FUSE_CATALOG.map((f) => {
       const links3P = Math.round(f.wLink * 3 * 10) / 10;
       const totalPn = Math.round((links3P + f.wBase) * 10) / 10;
+      const defFrame = getSwitchFrameSpec(f.amps);
       return {
         id: f.id,
         category: 'HRC Fuse-Switch',
         manufacturer: 'Eaton Bussmann',
         modelSeries: `${f.size} gG HRC`,
         frameSize: `${f.size} (3P)`,
+        fuseLinkId: f.id,
+        switchFrameA: defFrame.frameA,
         phases: '3P',
         sizeValue: f.amps,
         sizeLabel: `${f.amps} A`,
@@ -652,12 +705,12 @@ window.SGCatalog = (function () {
         ratedLossW: totalPn,
         fixedLossW: 0,
         defaultHeightMm: f.h,
-        notes: `Eaton Bussmann Data Sheet 10164 (500V AC gG): 3×${f.part} (${f.wLink}W/link = ${links3P}W) + Fuse-Switch/Base contacts (${f.wBase}W)`,
+        notes: `Eaton Bussmann Data Sheet 10164 (500V AC gG): 3×${f.part} (${f.wLink}W/link = ${links3P}W, R_fuse=${f.rFuseMilliOhm.toFixed(2)}mΩ) + Fuse-Switch/Base contacts (${f.wBase}W)`,
         sourceRef: `Eaton Bussmann Data Sheet 10164 — ${f.part} (${f.size} gG 500V AC)`,
         sourceUrl: SOURCE_URLS.eatonNH,
         subComponents: [
-          { name: `3× Eaton ${f.part} HRC Links (${f.wLink}W ea)`, ratedCurrentA: f.amps, ratedLossW: links3P, fixedLossW: 0 },
-          { name: `${f.size} Fuse-Switch / Base Contacts (3P)`, ratedCurrentA: f.amps, ratedLossW: f.wBase, fixedLossW: 0 },
+          { kind: 'fuse_links', name: `3× Eaton ${f.part} HRC Links (${f.wLink}W ea)`, ratedCurrentA: f.amps, ratedLossW: links3P, fixedLossW: 0 },
+          { kind: 'switch_frame', name: `${defFrame.frameA}A (${f.size}) Fuse-Switch Contacts (3P)`, ratedCurrentA: defFrame.frameA, ratedLossW: f.wBase, fixedLossW: 0 },
         ],
       };
     }),
@@ -905,6 +958,10 @@ window.SGCatalog = (function () {
   return {
     SOURCE_URLS,
     COMPARTMENT_HEIGHT_GUIDE,
+    COMPARTMENT_SIZE_PRESETS,
+    SWITCH_FRAME_SIZES,
+    HRC_FUSE_CATALOG,
+    getSwitchFrameSpec,
     getTypicalHeightEvidence,
     BUSBAR_PRESETS,
     DEFAULT_DEVICE_TEMPLATES,

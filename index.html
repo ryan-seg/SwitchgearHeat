@@ -9,9 +9,9 @@
   <meta name="description" content="IEC 60439 / 61439 LV Switchgear Thermal & Heat Loss Calculator with Joule busbar physics, Eaton HRC fuses, interactive SLD, General Arrangement, and step-by-step calculation breakdown." />
   <meta name="theme-color" content="#0b1120" />
   <title>Switchgear Heat Loss Calculator — IEC 60439 / 61439</title>
-  <link rel="icon" href="./favicon.svg?v=4.2.1" type="image/svg+xml" />
-  <link rel="manifest" href="./manifest.json?v=4.2.1" />
-  <link rel="stylesheet" href="./css/styles.css?v=4.2.1" />
+  <link rel="icon" href="./favicon.svg?v=4.3.0" type="image/svg+xml" />
+  <link rel="manifest" href="./manifest.json?v=4.3.0" />
+  <link rel="stylesheet" href="./css/styles.css?v=4.3.0" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -20,7 +20,7 @@
       <div class="topbar-brand">
         <div class="brand-badge">⚡</div>
         <div style="flex:1;min-width:0;">
-          <h1 class="brand-title">Switchgear Thermal &amp; Heat Loss Calculator <span id="app-version-badge" class="version-pill">v4.2.1</span></h1>
+          <h1 class="brand-title">Switchgear Thermal &amp; Heat Loss Calculator <span id="app-version-badge" class="version-pill">v4.3.0</span></h1>
           <div class="brand-sub">IEC 60439 / 61439 · Simple &amp; Detailed Modes · Joule Busbars · Eaton HRC Fuses · Room Cooling</div>
         </div>
         <button id="btn-mobile-menu" class="btn btn-secondary mobile-only-btn" aria-label="Toggle Menu" aria-expanded="false">☰ Menu</button>
@@ -54,6 +54,7 @@
         <input id="file-load-json" type="file" accept=".json" style="display:none" />
         <button id="btn-share-link" class="btn btn-secondary" title="Copy shareable web URL containing this switchboard">Share Link</button>
         <button id="btn-export-xlsx" class="btn btn-primary" title="Export live project directly into the 10-sheet macro-free protected Excel workbook (.xlsx) with Live SLD & GA Heat Maps">📊 Export Excel (.xlsx)</button>
+        <button id="btn-export-basic-xlsx" class="btn btn-secondary" title="Export Basic Single-Sheet Vertical Excel (.xlsx): High-Level GA -> Busbar CSA & Section Resistance -> Devices, Star-Delta & VSD Breakdown -> Room Cooling (Vreq, ACH, Vnat, Air Density, cp & Sources)">📋 Basic Excel (.xlsx)</button>
         <button id="btn-export-simple-xlsx" class="btn btn-secondary" title="Export a freely modifiable 3-sheet Simplified Audit Excel (.xlsx): Editable GA with unique Busbar Refs & Kirchhoff explanation, Busbar Heat Breakdown, and Devices/DOL/VSD Formula Breakdown">📑 Simplified Audit (.xlsx)</button>
         <button id="btn-export-word" class="btn btn-secondary" title="Download formatted Engineering Calculation Note (.doc for Microsoft Word) matching Section 6.1 / 6.2 / Appendix A layout">📝 Word Calc (.doc)</button>
         <button id="btn-export-csv" class="btn btn-secondary" title="Export flat CSV table">CSV</button>
@@ -194,7 +195,7 @@
         <button id="btn-privacy-footer" class="footer-link">Read full data &amp; storage notice</button>
       </div>
       <div class="footer-right">
-        <span id="update-status" class="update-status">v4.2.1 · Up to date</span>
+        <span id="update-status" class="update-status">v4.3.0 · Up to date</span>
       </div>
     </footer>
 
@@ -202,16 +203,16 @@
     <div id="print-report" class="print-only"></div>
   </div>
 
-  <script src="./js/physics.js?v=4.2.1"></script>
-  <script src="./js/catalog.js?v=4.2.1"></script>
-  <script src="./js/state.js?v=4.2.1"></script>
-  <script src="./js/sld.js?v=4.2.1"></script>
-  <script src="./js/ga.js?v=4.2.1"></script>
-  <script src="./js/explain.js?v=4.2.1"></script>
-  <script src="./js/help.js?v=4.2.1"></script>
-  <script src="./js/report.js?v=4.2.1"></script>
-  <script src="./js/xlsx-template-data.js?v=4.2.1"></script>
-  <script src="./js/xlsx-export.js?v=4.2.1"></script>
-  <script src="./js/app.js?v=4.2.1"></script>
+  <script src="./js/physics.js?v=4.3.0"></script>
+  <script src="./js/catalog.js?v=4.3.0"></script>
+  <script src="./js/state.js?v=4.3.0"></script>
+  <script src="./js/sld.js?v=4.3.0"></script>
+  <script src="./js/ga.js?v=4.3.0"></script>
+  <script src="./js/explain.js?v=4.3.0"></script>
+  <script src="./js/help.js?v=4.3.0"></script>
+  <script src="./js/report.js?v=4.3.0"></script>
+  <script src="./js/xlsx-template-data.js?v=4.3.0"></script>
+  <script src="./js/xlsx-export.js?v=4.3.0"></script>
+  <script src="./js/app.js?v=4.3.0"></script>
 </body>
 </html>

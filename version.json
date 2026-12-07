@@ -1,5 +1,5 @@
 {
-  "version": "4.2.1",
-  "released": "2026-12-02",
-  "notes": "Preserved VSD lossModel, custom tier losses/sub-components, per-column VBB specs, and 12x10 grid capacity on Simple Mode Pull from Detailed, plus added a live Detailed vs Simple sync status banner."
+  "version": "4.3.0",
+  "released": "2026-12-07",
+  "notes": "Added independent Fuse Size (fuse resistance), Switch Frame Size (copper link CSA & base contacts), and Compartment Size (VBB busbar length) selection per device, plus a single-sheet Basic Vertical Excel (.xlsx) output with High-Level GA, Busbar CSA/AC section resistance, Devices/Star-Delta/VSD breakdowns, and referenced Room Cooling equations."
 }
