@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '4.3.0';
+  const APP_VERSION = '4.4.0';
 
   function loadInitialProject() {
     try {
@@ -3280,6 +3280,7 @@
             <button id="rep-btn-dl-word" class="btn btn-sm btn-primary" title="Download formatted Engineering Calculation Note (.doc for Microsoft Word) matching Section 6.1 / 6.2 / Appendix A">📝 Download Word (.doc)</button>
             <button id="rep-btn-dl-xlsx" class="btn btn-sm btn-primary">📊 Download Excel (.xlsx)</button>
             <button id="rep-btn-dl-basic-xlsx" class="btn btn-sm btn-primary" title="Export Basic Single-Sheet Vertical Excel: GA -> Busbars -> Devices (incl. Star-Delta & VSD breakdown) -> Room Cooling & References">📋 Basic Excel (.xlsx)</button>
+            <button id="rep-btn-dl-crude-xlsx" class="btn btn-sm btn-secondary" title="Export Crude (~500 W) Single-Sheet Excel: Busbar Power (HBB/VBB, no links) + Devices + Thermal Calcs rounded to nearest 500 W">⚡ Crude ~500W (.xlsx)</button>
             <button id="rep-btn-dl-simple-xlsx" class="btn btn-sm btn-secondary" title="Export freely editable 3-sheet Simplified Audit Excel (GA + Kirchhoff Map, Busbar Breakdown, Devices/DOL/VSD Breakdown)">📑 Simplified Audit (.xlsx)</button>
             <button id="rep-btn-copy" class="btn btn-sm btn-secondary">📋 Copy ${rcfg.outputFormat === 'markdown' ? 'Markdown' : 'Text Summary'}</button>
             <button id="rep-btn-dl-html" class="btn btn-sm btn-secondary">⬇ Download HTML</button>
@@ -3346,6 +3347,15 @@
         const orig = repBasicXlsx.textContent;
         repBasicXlsx.textContent = '✓ Basic Excel Exported!';
         setTimeout(() => (repBasicXlsx.textContent = orig), 2000);
+      });
+    }
+    const repCrudeXlsx = document.getElementById('rep-btn-dl-crude-xlsx');
+    if (repCrudeXlsx) {
+      repCrudeXlsx.addEventListener('click', () => {
+        window.SGXlsxExport.exportCrude500WExcel(project);
+        const orig = repCrudeXlsx.textContent;
+        repCrudeXlsx.textContent = '✓ Crude Excel Exported!';
+        setTimeout(() => (repCrudeXlsx.textContent = orig), 2000);
       });
     }
     const repSimpXlsx = document.getElementById('rep-btn-dl-simple-xlsx');
@@ -3683,10 +3693,11 @@
                 ? `<div class="notice-box" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 10px;margin-bottom:10px;font-size:11.5px;">
                     <div>
                       <strong>Calculation Basis:</strong>
-                      <span style="color:var(--text-2);margin-left:4px;">IEC Tapered: <strong>${(sim.iecActiveKW != null ? sim.iecActiveKW : act.totalKW).toFixed(2)} kW</strong> · Conservative Screening (90°C · 1% DOL · 6% VSD · 100% Fuse W): <strong>${(sim.consActiveKW != null ? sim.consActiveKW : act.totalKW).toFixed(2)} kW</strong></span>
+                      <span style="color:var(--text-2);margin-left:4px;">IEC: <strong>${(sim.iecActiveKW != null ? sim.iecActiveKW : act.totalKW).toFixed(2)} kW</strong> · Crude (~500W): <strong>${(sim.crudeActiveKW != null ? sim.crudeActiveKW : act.totalKW).toFixed(1)} kW</strong>${sim.crudeRawW ? ` (raw ${Math.round(sim.crudeRawW)}W, no links)` : ''} · Conservative 90°C: <strong>${(sim.consActiveKW != null ? sim.consActiveKW : act.totalKW).toFixed(2)} kW</strong></span>
                     </div>
                     <div class="action-row">
-                      <button class="btn btn-sm ${sm.calcBasis !== 'conservative' ? 'btn-primary' : 'btn-secondary'}" data-sm-basis="iec" title="Tapered HBB/VBB + IEC TR 60890 part-load scaling">IEC Realistic</button>
+                      <button class="btn btn-sm ${sm.calcBasis !== 'conservative' && sm.calcBasis !== 'crude' ? 'btn-primary' : 'btn-secondary'}" data-sm-basis="iec" title="Tapered HBB/VBB + IEC TR 60890 part-load scaling">IEC Realistic</button>
+                      <button class="btn btn-sm ${sm.calcBasis === 'crude' ? 'btn-primary' : 'btn-secondary'}" data-sm-basis="crude" title="Crude screening to nearest 500W: Busbar power (no links/joints) + Devices -> rounded to 0.5 kW">Crude (~500W)</button>
                       <button class="btn btn-sm ${sm.calcBasis === 'conservative' ? 'btn-primary' : 'btn-secondary'}" data-sm-basis="conservative" title="Conservative screening: 90°C busbar, 1% DOL kW, 6% VSD kW, 100% rated fuse watts">Conservative 90°C</button>
                     </div>
                   </div>`
@@ -4448,6 +4459,21 @@
         } catch (err) {
           console.error('Basic Excel export failed:', err);
           alert('Basic Excel export failed: ' + err.message);
+        }
+      });
+    }
+
+    const btnCrudeXlsx = document.getElementById('btn-export-crude-xlsx');
+    if (btnCrudeXlsx) {
+      btnCrudeXlsx.addEventListener('click', () => {
+        try {
+          window.SGXlsxExport.exportCrude500WExcel(project);
+          const orig = btnCrudeXlsx.textContent;
+          btnCrudeXlsx.textContent = '✓ Crude Excel Exported!';
+          setTimeout(() => (btnCrudeXlsx.textContent = orig), 2000);
+        } catch (err) {
+          console.error('Crude Excel export failed:', err);
+          alert('Crude Excel export failed: ' + err.message);
         }
       });
     }

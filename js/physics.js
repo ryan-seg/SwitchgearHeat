@@ -1373,11 +1373,55 @@ window.SGPhysics = (function () {
         worst_case: solveConservative(iecScenarios.worst_case, true, true),
       };
 
+      // Crude (~500 W) Screening Engine:
+      // Horizontal Busbar (no take-off links or bolted joints) + simple Vertical Busbar + Devices -> rounded to nearest 500 W
+      function solveCrude(baseSc, includeFuture) {
+        const mul = includeFuture ? 1 + futurePct : 1;
+        const hbbW = baseSc.hbbLossW || 0;
+        const vbbW = baseSc.vbbLossW || 0;
+        const busbarW = hbbW + vbbW; // No links or joints!
+        const devicesW = baseSc.devicesW || 0;
+        const auxW = Number(cfg.auxiliaryLossesW || 120);
+        const rawW = (busbarW + devicesW) * (includeFuture ? 1 : 1) + auxW;
+        const rounded500W = Math.max(500, Math.round(rawW / 500) * 500);
+        return {
+          totalBoardA: baseSc.totalBoardA,
+          localDivA: baseSc.localDivA,
+          icA: baseSc.icA,
+          hbbPeakWPerM: baseSc.hbbPeakWPerM,
+          busbarW,
+          hbbLossW: hbbW,
+          vbbLossW: vbbW,
+          jointsW: 0,
+          devicesW,
+          dolLoss: baseSc.dolLoss,
+          vsdLoss: baseSc.vsdLoss,
+          fdrLoss: baseSc.fdrLoss,
+          incLoss: baseSc.incLoss,
+          icLoss: baseSc.icLoss,
+          icCableW: 0,
+          auxW,
+          rawTotalW: rawW,
+          totalW: rounded500W,
+          totalKW: rounded500W / 1000,
+          evalRes: baseSc.evalRes,
+        };
+      }
+
+      const crudeScenarios = {
+        normal: solveCrude(iecScenarios.normal, false),
+        n1_transfer: solveCrude(iecScenarios.n1_transfer, false),
+        normal_future: solveCrude(iecScenarios.normal_future, true),
+        worst_case: solveCrude(iecScenarios.worst_case, true),
+      };
+
       const isCons = sm.calcBasis === 'conservative';
-      const scenarios = isCons ? consScenarios : iecScenarios;
+      const isCrude = sm.calcBasis === 'crude';
+      const scenarios = isCons ? consScenarios : isCrude ? crudeScenarios : iecScenarios;
       const active = scenarios[project.activeScenario] || scenarios.normal;
       const iecActive = iecScenarios[project.activeScenario] || iecScenarios.normal;
       const consActive = consScenarios[project.activeScenario] || consScenarios.normal;
+      const crudeActive = crudeScenarios[project.activeScenario] || crudeScenarios.normal;
 
       // Map (col, tier) -> live { iOp, totalW } for instant cell badges
       const cellMap = {};
@@ -1396,6 +1440,8 @@ window.SGPhysics = (function () {
         active,
         iecActiveKW: iecActive.totalKW,
         consActiveKW: consActive.totalKW,
+        crudeActiveKW: crudeActive.totalKW,
+        crudeRawW: crudeActive.rawTotalW,
         tempProject,
         activeEvalRes: active.evalRes,
         cellMap,

@@ -740,7 +740,8 @@ window.SGXlsxExport = (function () {
         const ref = `${colToLetter(cell.c)}${rNum}`;
         const sAttr = cell.s != null ? ` s="${cell.s}"` : '';
         if (cell.f) {
-          sheetData += `<c r="${ref}"${sAttr}><f>${xmlEsc(cell.f)}</f></c>`;
+          const fClean = String(cell.f).replace(/^=/, '');
+          sheetData += `<c r="${ref}"${sAttr}><f>${xmlEsc(fClean)}</f></c>`;
         } else if (typeof cell.v === 'number' && Number.isFinite(cell.v)) {
           sheetData += `<c r="${ref}"${sAttr}><v>${cell.v}</v></c>`;
         } else {
@@ -1844,6 +1845,272 @@ window.SGXlsxExport = (function () {
     return bytes.length;
   }
 
+  // =========================================================================
+  // CRUDE (~500 W) SINGLE-SHEET EXCEL OUTPUT (.xlsx)
+  //  - Busbar Power (Horizontal & simple Vertical, ignoring take-off links & joints)
+  //  - Devices (1 row per active device, no sub-component clutter)
+  //  - Nearest-500 W (0.5 kW) Rounding
+  //  - Thermal Calcs (Room Cooling: Q_design, V_req, ACH, V_nat & Verdict)
+  // =========================================================================
+  function buildCrude500WXlsxBytes(project) {
+    const evalRes = window.SGPhysics.evaluateSwitchgear(project, project.activeScenario || 'normal');
+    const cfg = project.config || {};
+    const bb = project.mainBusbar || {};
+    const hr = evalRes.hbbRes;
+    const t = evalRes.totals;
+    const cols = project.columns || [];
+    const devLib = project.deviceLibrary || window.SGCatalog.DEFAULT_DEVICE_TEMPLATES || [];
+    const marginPct = Number(cfg.hvacSafetyMarginPct || 0);
+    const rv = window.SGPhysics.calcRoomVentilation(project.room || {}, t.grandTotalKW, marginPct);
+
+    const rows = new Map();
+    const rowH = new Map();
+    const merges = [];
+    const maxCol = 8;
+
+    function cell(r, c, val, st, form) {
+      if (!rows.has(r)) rows.set(r, []);
+      rows.get(r).push(form ? { c, f: form, s: st } : { c, v: val, s: st });
+    }
+    function mergeRow(r, c1, c2) {
+      if (c2 > c1) merges.push(`${colToLetter(c1)}${r}:${colToLetter(c2)}${r}`);
+    }
+
+    rowH.set(1, 28); rowH.set(2, 20);
+    cell(1, 1, `${project.meta.projectName || 'LV Switchboard'} — CRUDE (~500 W) HEAT LOSS & THERMAL CALC`, 1);
+    mergeRow(1, 1, maxCol);
+    cell(2, 1, `Scenario: ${project.activeScenario || 'normal'} · High-level screening to nearest 500 W (0.5 kW). Internal links & bolted joints omitted.`, 15);
+    mergeRow(2, 1, maxCol);
+
+    // 1. BUSBAR POWER (HORIZONTAL & VERTICAL — NO LINKS/JOINTS)
+    let r = 4;
+    rowH.set(r, 22);
+    cell(r, 1, '1. BUSBAR POWER (HORIZONTAL & VERTICAL — LINKS & JOINTS OMITTED)', 2);
+    mergeRow(r, 1, maxCol);
+    r += 1;
+    rowH.set(r, 24);
+    ['Busbar Section', 'Construction / Spec', 'R_ac (µΩ/m)', 'Length (m)', 'Effective I (A)', 'Heat Loss (W)', 'Basis / Formula', ''].forEach((h, i) => {
+      if (i < 6) cell(r, i + 1, h, 3);
+    });
+    cell(r, 7, 'Basis / Formula', 3); mergeRow(r, 7, 8);
+    r += 1;
+
+    const rHbb = r;
+    const hbbLenM = Number((t.totalHbbLenM || cols.length * 0.8).toFixed(2));
+    const hbbAvgA = evalRes.hbbSegments && evalRes.hbbSegments.length
+      ? Math.sqrt(evalRes.hbbSegments.reduce((s, x) => s + x.currentA * x.currentA * x.lengthM, 0) / Math.max(0.1, t.totalHbbLenM || 1))
+      : t.totalIncomerCurrentA;
+    cell(rHbb, 1, 'Main Horizontal Busbar (HBB)', 5);
+    cell(rHbb, 2, `${bb.barsPerPhase || 2}×${bb.widthMm || 75}×${bb.thicknessMm || 6}mm (${hr.areaMm2}mm²) @ ${hr.tempC}°C`, 4);
+    cell(rHbb, 3, Number(hr.rAcT_uOhmPerM.toFixed(2)), 7);
+    cell(rHbb, 4, hbbLenM, 7);
+    cell(rHbb, 5, Number(hbbAvgA.toFixed(1)), 7);
+    cell(rHbb, 6, null, 8, `=3*(E${rHbb}^2)*(C${rHbb}/1000000)*D${rHbb}`);
+    cell(rHbb, 7, 'P = 3 × I_rms² × R_ac × L_HBB', 4); mergeRow(rHbb, 7, 8);
+    r += 1;
+
+    const rVbb = r;
+    const vbbLenM = Number((t.totalVbbLenM || 0).toFixed(2));
+    const vbbAvgRac = evalRes.vbbSegments && evalRes.vbbSegments.length ? evalRes.vbbSegments[0].vRac || hr.rAcT_uOhmPerM : hr.rAcT_uOhmPerM;
+    const vbbRmsA = evalRes.vbbSegments && evalRes.vbbSegments.length && vbbLenM > 0
+      ? Math.sqrt(evalRes.vbbSegments.reduce((s, x) => s + x.currentA * x.currentA * x.lengthM, 0) / vbbLenM)
+      : 0;
+    cell(rVbb, 1, 'Vertical Dropper Busbars (VBB)', 5);
+    cell(rVbb, 2, 'Vertical risers across feeder columns', 4);
+    cell(rVbb, 3, Number(vbbAvgRac.toFixed(2)), 7);
+    cell(rVbb, 4, vbbLenM, 7);
+    cell(rVbb, 5, Number(vbbRmsA.toFixed(1)), 7);
+    cell(rVbb, 6, null, 8, `=3*(E${rVbb}^2)*(C${rVbb}/1000000)*D${rVbb}`);
+    cell(rVbb, 7, 'P = 3 × I_rms² × R_ac × L_VBB (optional)', 4); mergeRow(rVbb, 7, 8);
+    r += 1;
+
+    const rBusTot = r;
+    rowH.set(rBusTot, 22);
+    cell(rBusTot, 1, 'TOTAL BUSBAR POWER (W)', 12); mergeRow(rBusTot, 1, 5);
+    cell(rBusTot, 6, null, 13, `=F${rHbb}+F${rVbb}`);
+    cell(rBusTot, 7, 'Horizontal + Vertical Busbars', 12); mergeRow(rBusTot, 7, 8);
+    r += 2;
+
+    // 2. DEVICES (1 ROW PER ACTIVE DEVICE)
+    rowH.set(r, 22);
+    cell(r, 1, '2. DEVICES (INCOMERS, FUSES, BREAKERS, DOL STARTERS & VSDs)', 2);
+    mergeRow(r, 1, maxCol);
+    r += 1;
+    rowH.set(r, 24);
+    ['Tag', 'Device Description', 'Curve', 'Operating I_op (A)', 'Rated I_n (A)', 'Rated Loss P_n (W)', 'Fixed W', 'Device Heat (W)'].forEach((h, i) => {
+      cell(r, i + 1, h, 3);
+    });
+    r += 1;
+
+    const activeRows = (evalRes.deviceRows || []).filter((dr) => dr.isActive && dr.role !== 'spacer');
+    const rDevStart = r;
+    activeRows.forEach((dr) => {
+      let tier = {};
+      try { tier = cols[dr.colIndex].tiers[dr.tierIndex] || {}; } catch (e) {}
+      const tpl = devLib.find((x) => x.id === tier.templateId) || null;
+      const cLow = String(dr.category || '').toLowerCase();
+      const dLow = String(dr.description || '').toLowerCase();
+      const isVsd = cLow.includes('vsd') || cLow.includes('drive') || cLow.includes('inverter') || dLow.includes('vsd') || tier.lossModel === 'vsd_efficiency';
+      const fixW = Number((dr.fixedLossW || 0).toFixed(1));
+      const varW = Math.max(0, Number((dr.ratedLossW - fixW).toFixed(1)));
+      const phStr = tier.phases || (tpl && tpl.phases) || '3P';
+      const actP = phStr === '1P' ? 1 : phStr === '2P' ? 2 : 3;
+      const natP = (tpl && tpl.phases === '1P') ? 1 : (tpl && tpl.phases === '2P') ? 2 : 3;
+
+      cell(r, 1, dr.tag, 5);
+      cell(r, 2, `${dr.description} (${phStr})`, 4);
+      cell(r, 3, isVsd ? 'IGBT' : 'I²R', 4);
+      cell(r, 4, Number(dr.iOp.toFixed(1)), 7);
+      cell(r, 5, Math.max(1, Number(dr.ratedCurrentA || 1)), 19);
+      cell(r, 6, Number((varW * (actP / natP)).toFixed(1)), 7);
+      cell(r, 7, fixW, 7);
+      cell(r, 8, null, 8, `=IF(C${r}="IGBT",G${r}+F${r}*(0.25+0.75*(D${r}/MAX(1,E${r}))),G${r}+F${r}*((D${r}/MAX(1,E${r}))^2))`);
+      r += 1;
+    });
+    if (r === rDevStart) {
+      cell(r, 1, '—', 4); cell(r, 2, 'No active devices', 4); cell(r, 3, 'I²R', 4);
+      for (let cc = 4; cc <= 8; cc++) cell(r, cc, 0, 8);
+      r += 1;
+    }
+    const rDevEnd = r - 1;
+    const rDevTot = r;
+    rowH.set(rDevTot, 22);
+    cell(rDevTot, 1, `TOTAL DEVICES (${activeRows.length} active)`, 12); mergeRow(rDevTot, 1, 7);
+    cell(rDevTot, 8, null, 13, `=SUM(H${rDevStart}:H${rDevEnd})`);
+    r += 2;
+
+    // 3. CRUDE SWITCHBOARD TOTAL (ROUNDED TO NEAREST 500 W)
+    rowH.set(r, 22);
+    cell(r, 1, '3. CRUDE SWITCHBOARD TOTAL (NEAREST 500 W)', 2); mergeRow(r, 1, maxCol);
+    r += 1;
+    const rAux = r;
+    cell(rAux, 1, 'Panel Auxiliaries Allowance (W)', 5); mergeRow(rAux, 1, 7);
+    cell(rAux, 8, Number((t.totalAuxW || 120).toFixed(0)), 7);
+    r += 1;
+    const rRaw = r;
+    cell(rRaw, 1, 'Unrounded Switchboard Total (Busbars + Devices + Aux) (W)', 5); mergeRow(rRaw, 1, 7);
+    cell(rRaw, 8, null, 8, `=F${rBusTot}+H${rDevTot}+H${rAux}`);
+    r += 1;
+    const rCrude = r;
+    rowH.set(rCrude, 24);
+    cell(rCrude, 1, 'CRUDE SWITCHBOARD HEAT OUTPUT (ROUNDED TO NEAREST 500 W)', 12); mergeRow(rCrude, 1, 6);
+    cell(rCrude, 7, null, 13, `=MAX(500,ROUND(H${rRaw}/500,0)*500)`);
+    cell(rCrude, 8, null, 14, `=G${rCrude}/1000`);
+    r += 2;
+
+    // 4. THERMAL CALCS (ROOM COOLING)
+    rowH.set(r, 22);
+    cell(r, 1, '4. THERMAL CALCS (SWITCHROOM VENTILATION & COOLING)', 2); mergeRow(r, 1, maxCol);
+    r += 1;
+    const rm = project.room || {};
+    const rSafety = r;
+    const rRmAux = r + 1;
+    const rQdes = r + 2;
+    const rRmVol = r + 3;
+    const rDt = r + 4;
+    const rRho = r + 5;
+    const rVreqLs = r + 6;
+    const rVreqM3h = r + 7;
+    const rAch = r + 8;
+    const rVnat = r + 9;
+    const rVerd = r + 10;
+
+    const auxRoomKW = Number(((rv.auxEquipKW || 0) + (rv.otherHeatKW || 0)).toFixed(2));
+    const thermRows = [
+      [rSafety, 'HVAC / Future Margin (%)', marginPct, 7, '%', 'Applied to Crude Switchboard kW'],
+      [rRmAux, 'Other Switchroom Heat (Dist Boards / Tx / Lighting)', auxRoomKW, 7, 'kW', 'Optional additional room heat'],
+      [rQdes, 'Total Room Design Heat Load (Q_design)', null, 14, 'kW', `=H${rCrude}*(1+C${rSafety}/100)+C${rRmAux}`],
+      [rRmVol, 'Switchroom Volume (L × W × H)', Number((rv.volumeM3 || 100).toFixed(1)), 7, 'm³', `${rv.L}m × ${rv.W}m × ${rv.H}m`],
+      [rDt, 'Allowable Temperature Rise (ΔT = T_max − T_amb)', Number((rv.deltaT || 10).toFixed(1)), 7, 'K', `${rv.tMax}°C − ${rv.tAmb}°C`],
+      [rRho, 'Air Density × Specific Heat (ρ · c_p)', Number((rv.rhoAir * 1.005).toFixed(3)), 9, 'kJ/(m³·K)', 'CIBSE Guide A (ρ ≈ 1.16 kg/m³, c_p = 1.005)'],
+      [rVreqLs, 'Required Cooling Airflow (V_req — L/s)', null, 13, 'L/s', `=IF(C${rDt}>0.5,(C${rQdes}/(C${rRho}*C${rDt}))*1000,0)`],
+      [rVreqM3h, 'Required Cooling Airflow (V_req — m³/h)', null, 11, 'm³/h', `=C${rVreqLs}*3.6`],
+      [rAch, 'Required Air Change Rate (ACH)', null, 9, 'ACH', `=IF(C${rRmVol}>0,C${rVreqM3h}/C${rRmVol},0)`],
+      [rVnat, 'Natural Louver Stack Airflow (V_nat — CIBSE AM10)', Number(Math.round(rv.natFlowM3h || 0)), 11, 'm³/h', `Free area ${rv.louverAreaM2}m², H_stack ${rv.stackHeightM}m`],
+    ];
+    thermRows.forEach(([rr, lbl, val, st, unit, noteOrForm]) => {
+      cell(rr, 1, lbl, 5); mergeRow(rr, 1, 2);
+      if (String(noteOrForm).startsWith('=')) {
+        cell(rr, 3, null, st, noteOrForm);
+        cell(rr, 5, 'Formula-driven thermal calculation', 4); mergeRow(rr, 5, 8);
+      } else {
+        cell(rr, 3, val, st);
+        cell(rr, 5, noteOrForm, 4); mergeRow(rr, 5, 8);
+      }
+      cell(rr, 4, unit, 4);
+    });
+
+    rowH.set(rVerd, 25);
+    cell(rVerd, 1, 'VENTILATION VERDICT', 12); mergeRow(rVerd, 1, 2);
+    cell(
+      rVerd,
+      3,
+      null,
+      16,
+      `=IF(C${rDt}<=2,"ACTIVE AC REQUIRED (ΔT ≤ 2K)",IF(AND(C${rVnat}>=C${rVreqM3h},C${rAch}<=6),"NATURAL VENTILATION SUFFICIENT",IF(AND(C${rAch}<=20,C${rDt}>=5),"MECHANICAL VENTILATION (FANS) REQUIRED","ACTIVE AC RECOMMENDED (High ACH)")))`
+    );
+    mergeRow(rVerd, 3, 8);
+
+    const widths = [28, 36, 13, 15, 13, 15, 14, 16];
+    const sheetXml = makeSheetXml(rows, widths, merges, rowH);
+    const stylesXml = buildSimplifiedStylesXml();
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`;
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="${NS_MAIN}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Crude_500W_Calc" sheetId="1" r:id="rId1"/></sheets>
+  <calcPr calcId="191029" fullCalcOnLoad="1"/>
+</workbook>`;
+    const wbRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+    const enc = new TextEncoder();
+    const mkEntry = (name, str) => {
+      const data = enc.encode(str);
+      const nameBytes = enc.encode(name);
+      return { name, nameBytes, flags: 0, method: 0, modTime: 0, modDate: 0x5421, crc: crc32(data), compSize: data.length, uncompSize: data.length, extAttr: 0, compData: data };
+    };
+    return buildZip([
+      mkEntry('[Content_Types].xml', contentTypesXml),
+      mkEntry('_rels/.rels', rootRelsXml),
+      mkEntry('xl/workbook.xml', workbookXml),
+      mkEntry('xl/_rels/workbook.xml.rels', wbRelsXml),
+      mkEntry('xl/styles.xml', stylesXml),
+      mkEntry('xl/worksheets/sheet1.xml', sheetXml),
+    ]);
+  }
+
+  function exportCrude500WExcel(project) {
+    const bytes = buildCrude500WXlsxBytes(project);
+    const blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const base = (project.meta && project.meta.projectNumber ? project.meta.projectNumber : 'Switchgear').replace(/[^a-zA-Z0-9_-]/g, '_');
+    a.download = `${base}_Crude_500W_Calc.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return bytes.length;
+  }
+
   return {
     buildXlsxBytes,
     exportExcelWorkbook,
@@ -1851,5 +2118,7 @@ window.SGXlsxExport = (function () {
     exportSimplifiedAuditExcel,
     buildBasicHeatCalcXlsxBytes,
     exportBasicHeatCalcExcel,
+    buildCrude500WXlsxBytes,
+    exportCrude500WExcel,
   };
 })();
