@@ -101,6 +101,9 @@
       }
       if (tpl.sourceRef) tier.sourceRef = tpl.sourceRef;
       if (tpl.sourceUrl) tier.sourceUrl = tpl.sourceUrl;
+      tier.src = tpl.src ? JSON.parse(JSON.stringify(tpl.src)) : null;
+      if (tpl.manufacturer) tier.manufacturer = tpl.manufacturer;
+      if (tpl.modelSeries) tier.modelSeries = tpl.modelSeries;
       updatedCount += 1;
     };
 
@@ -143,6 +146,9 @@
         }
         if (tpl.sourceRef) tier.sourceRef = tpl.sourceRef;
         if (tpl.sourceUrl) tier.sourceUrl = tpl.sourceUrl;
+        tier.src = tpl.src ? JSON.parse(JSON.stringify(tpl.src)) : null;
+        if (tpl.manufacturer) tier.manufacturer = tpl.manufacturer;
+        if (tpl.modelSeries) tier.modelSeries = tpl.modelSeries;
         updatedCount += 1;
       });
     });
@@ -1206,6 +1212,7 @@
               tr.lossModel = tpl.lossModel || 'quadratic';
               tr.heightMm = Number(tpl.defaultHeightMm) || tr.heightMm;
               if (tpl.subComponents) tr.subComponents = JSON.parse(JSON.stringify(tpl.subComponents));
+              tr.src = tpl.src ? JSON.parse(JSON.stringify(tpl.src)) : null;
             }
           }
           if (hVal !== '') tr.heightMm = Math.max(100, Number(hVal) || tr.heightMm);

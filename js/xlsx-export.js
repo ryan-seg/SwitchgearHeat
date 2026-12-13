@@ -394,7 +394,18 @@ window.SGXlsxExport = (function () {
     function ensureLibraryMatch(item, fallbackLabel) {
       const cleanName = stripWildcards(item.name || item.description || fallbackLabel || 'Custom Device');
       const wantIn = Math.max(1, Number(item.ratedCurrentA) || 1);
-      const wantPn = Math.round((Number(item.ratedLossW) || 0) * 10) / 10;
+      // The workbook holds one I_n / P_n per device. When sub-components have
+      // their own rated currents (e.g. MS165-73 + AF80), refer each one to the
+      // device I_n: P_n,eq = Σ P_n,i·(I_n / I_n,i)², which is exact for I²R scaling.
+      let pnRaw = Number(item.ratedLossW) || 0;
+      const subsEq = Array.isArray(item.subComponents) ? item.subComponents : [];
+      if (subsEq.length && !subsEq.some((sc) => sc.lossModel === 'vsd_efficiency')) {
+        pnRaw = subsEq.reduce((acc, sc) => {
+          const inI = Math.max(1, Number(sc.ratedCurrentA) || wantIn);
+          return acc + (Number(sc.ratedLossW) || 0) * Math.pow(wantIn / inI, 2);
+        }, 0);
+      }
+      const wantPn = Math.round(pnRaw * 10) / 10;
       const wantFix = Math.round((Number(item.fixedLossW) || 0) * 10) / 10;
       const wantMod = detectLossModel(item);
 
@@ -1028,22 +1039,45 @@ window.SGXlsxExport = (function () {
       // Split the device the same way the physics engine does: rated losses are VARIABLE losses
       // (fixed coil/electronics losses are separate), and only VSD power stages follow the IGBT curve.
       const subsA = Array.isArray(tier.subComponents) && tier.subComponents.length > 0 ? tier.subComponents : null;
-      let varQuadW = 0;
-      let varIgbtW = 0;
+      const fixedW = Number(r.fixedLossW || 0); // includes coils, electronics, fans & soft-start SCR allowance
+      const linkW = (r.takeoffLossW || 0) + (r.cableLossW || 0);
+      // One row per (loss model, component rated current): datasheet components such as MPCBs, contactors
+      // and star-delta contactors (I/√3) each scale on their own rated current, exactly as the engine does.
+      const groups = new Map();
+      const addGroup = (model, inA, w) => {
+        const key = `${model}|${inA}`;
+        const g = groups.get(key) || { model, inA, varW: 0 };
+        g.varW += w;
+        groups.set(key, g);
+      };
       if (subsA) {
         subsA.forEach((sc) => {
           const w = Math.max(0, Number(sc.ratedLossW) || 0);
-          if (sc.lossModel === 'vsd_efficiency') varIgbtW += w;
-          else varQuadW += w;
+          const inA = Math.max(1, Number(sc.ratedCurrentA) || ratedIn);
+          addGroup(sc.lossModel === 'vsd_efficiency' ? 'igbt' : 'quad', inA, w);
         });
       } else if (tier.lossModel === 'vsd_efficiency') {
-        varIgbtW = Math.max(0, Number(tier.ratedLossW) || 0);
+        addGroup('igbt', ratedIn, Math.max(0, Number(tier.ratedLossW) || 0));
       } else {
-        varQuadW = Math.max(0, Number(tier.ratedLossW != null ? tier.ratedLossW : r.ratedLossW) || 0);
+        addGroup('quad', ratedIn, Math.max(0, Number(tier.ratedLossW != null ? tier.ratedLossW : r.ratedLossW) || 0));
       }
-      const fixedW = Number(r.fixedLossW || 0); // includes coils, electronics, fans & soft-start SCR allowance
-      const parts = [{ lbl: 'Quadratic (I²R)', fixed: fixedW, varW: varQuadW, link: (r.takeoffLossW || 0) + (r.cableLossW || 0), suffix: '' }];
-      if (varIgbtW > 0) parts.push({ lbl: 'VSD (IGBT)', fixed: 0, varW: varIgbtW, link: 0, suffix: ' — power stage' });
+      const parts = [];
+      Array.from(groups.values())
+        .sort((a, b) => (a.model === b.model ? b.inA - a.inA : a.model === 'quad' ? -1 : 1))
+        .forEach((g, i) => {
+          if (g.model === 'quad' && g.varW === 0 && i > 0) return;
+          parts.push({
+            lbl: g.model === 'igbt' ? 'VSD (IGBT)' : 'Quadratic (I²R)',
+            inA: g.inA,
+            fixed: 0,
+            varW: g.varW,
+            link: 0,
+            suffix: g.model === 'igbt' ? ' — power stage' : groups.size > 1 ? ` — components rated ${Math.round(g.inA * 10) / 10} A` : '',
+          });
+        });
+      if (!parts.length) parts.push({ lbl: 'Quadratic (I²R)', inA: ratedIn, fixed: 0, varW: 0, link: 0, suffix: '' });
+      parts[0].fixed = fixedW;
+      parts[0].link = linkW;
 
       parts.forEach((pt) => {
         addCell(s3, r3, 1, r.colName, 4);
@@ -1052,7 +1086,7 @@ window.SGXlsxExport = (function () {
         addCell(s3, r3, 4, catBucket, 4);
         addCell(s3, r3, 5, actPoles, 19);
         addCell(s3, r3, 6, natPoles, 19);
-        addCell(s3, r3, 7, ratedIn, 19);
+        addCell(s3, r3, 7, Number(pt.inA.toFixed(2)), 19);
         addCell(s3, r3, 8, Number(r.iOp.toFixed(1)), 7);
         addCell(s3, r3, 9, Number(pt.fixed.toFixed(1)), 7);
         addCell(s3, r3, 10, Number(pt.varW.toFixed(1)), 7);

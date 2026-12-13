@@ -125,6 +125,18 @@ window.SGCalcStatement = (function () {
       use: 'Representative soft-starter running (bypassed) and electronics losses.',
       url: 'https://library.e.abb.com/public/b03845c780004c7db9dd4a7d5f839206/SoftstarterCatalog_1SFC132012C0201revI_lowres_1.pdf',
     },
+    M7: {
+      code: 'ABB 1SDC210099D0206 (2024)',
+      title: 'SACE Tmax XT low voltage moulded-case circuit-breakers — Technical characteristics (IEC)',
+      use: 'p. 1/8–1/9 "Power losses": dissipated power per pole at In for XT1–XT7, thermomagnetic / magnetic-only and Ekip trip units, fixed and plug-in/withdrawable (IEC 60947-2 Annex G, free air).',
+      url: 'https://search.abb.com/library/Download.aspx?DocumentID=1SDC210099D0206&LanguageCode=en&DocumentPartId=&Action=Launch',
+    },
+    M8: {
+      code: 'ABB 1SBC100214C0201 (2025-2026)',
+      title: 'Motor Protection and Control — Main Catalog: manual motor starters, contactors and overload relays',
+      use: 'p. 2/29 MS132/MS165 power loss per pole; p. 3/94–3/96 AF contactor power dissipation per pole at Ie AC-3; p. 3/108–3/114 coil holding power; p. 13/9 and 13/28 DOL coordination; p. 13/66–13/67 star-delta selection.',
+      url: 'https://search.abb.com/library/Download.aspx?DocumentID=1SBC100214C0201&LanguageCode=en&DocumentPartId=&Action=Launch',
+    },
     M6: {
       code: 'ABB ACS580-01 hardware manual',
       title: 'Technical data — losses, cooling data and noise (main circuit + control circuit, per frame and rating)',
@@ -176,6 +188,25 @@ window.SGCalcStatement = (function () {
     if (/mcb|rcbo/.test(n) || /mcb|rcbo/.test(cat)) return { refs: ['S2'], grade: 'B', basis: 'Typical MCB/RCBO loss at In (BS EN 60898-1 / BS EN 61009-1 maximum values)' };
     if (/spare|placeholder|chamber|aux/.test(cat)) return { refs: ['S1'], grade: 'C', basis: 'Allowance' };
     return { refs: ['S2'], grade: 'B', basis: (tier && tier.sourceRef) || 'Typical device loss' };
+  }
+
+  /** Source line for a component carrying manufacturer datasheet data; downgraded if the user has edited it. */
+  function datasheetSource(ds, b) {
+    const refs = ds.ref ? [ds.ref] : ['S1'];
+    const edited =
+      ds.lossW != null &&
+      (Math.abs((Number(b.ratedLossW) || 0) - ds.lossW) > 0.01 ||
+        Math.abs((Number(b.fixedLossW) || 0) - (ds.fixW || 0)) > 0.01 ||
+        (b.ratedCurrentA != null && ds.ratedA != null && Math.abs(b.ratedCurrentA - ds.ratedA) > 0.01));
+    if (edited) {
+      return { refs, grade: 'C', basis: `User-edited value (datasheet ${ds.part || ''}: ${ds.lossW} W at ${ds.ratedA} A${ds.fixW ? ` + ${ds.fixW} W fixed` : ''}${ds.page ? `, p. ${ds.page}` : ''})` };
+    }
+    return {
+      refs,
+      grade: ds.grade || 'B',
+      basis: `${ds.part ? ds.part + ': ' : ''}${ds.basis || ''}${ds.page ? ` (p. ${ds.page})` : ''}`,
+      pages: ds.page ? [ds.page] : [],
+    };
   }
 
   function materialName(m) {
@@ -455,33 +486,41 @@ window.SGCalcStatement = (function () {
         }
         h.push(`<p class="cs-calc"><strong>Operating current:</strong> ${iText}<br/>I<sub>op</sub>/I<sub>n</sub> = ${f(tr.iOp, 1)} / ${f(dl.iRated, 0)} = ${f(dl.loadRatio, 3)}${dl.poleScale && Math.abs(dl.poleScale - 1) > 0.01 ? ` · pole scaling ${dl.activePoles}/${dl.nativePoles}` : ''}</p>`);
         // component table
-        h.push(`<table class="cs-table cs-sm"><thead><tr><th>Component</th><th class="num">P<sub>n</sub> at I<sub>n</sub> (W)</th><th class="num">Fixed (W)</th><th>Scaling</th><th class="num">Heat (W)</th><th>Source</th><th>Grade</th></tr></thead><tbody>`);
+        h.push(`<table class="cs-table cs-sm"><thead><tr><th>Component</th><th class="num">I<sub>n</sub> (A)</th><th class="num">P<sub>n</sub> at I<sub>n</sub> (W)</th><th class="num">Fixed (W)</th><th>Scaling</th><th class="num">Heat (W)</th><th>Source</th><th>Grade</th></tr></thead><tbody>`);
         const subs = Array.isArray(tier.subComponents) && tier.subComponents.length ? tier.subComponents : null;
         const rowsSrc = [];
         (dl.breakdown || []).forEach((b, i) => {
           const sc = subs ? subs[i] : null;
           const isScr = /SCR conduction/.test(b.name);
-          const lm = sc ? sc.lossModel : tier.lossModel;
-          const src = isScr ? { refs: ['S9', 'M5'], grade: 'C', basis: '3 × 1.5 V × I_start × n·t/3600' } : sourceFor(b.name, sc && sc.kind, tier, lm);
+          const lm = b.lossModel || (sc ? sc.lossModel : tier.lossModel);
+          const ds = b.src || (sc && sc.src) || (!subs ? tier.src : null);
+          let src;
+          if (isScr) src = { refs: ['S9', 'M5'], grade: 'C', basis: '3 × 1.5 V × I_start × n·t/3600' };
+          else if (ds) src = datasheetSource(ds, b);
+          else src = sourceFor(b.name, sc && sc.kind, tier, lm);
+          const inA = b.ratedCurrentA != null ? b.ratedCurrentA : dl.iRated;
+          const r = b.loadRatio != null ? b.loadRatio : dl.loadRatio;
           let scaling;
           if (isScr) scaling = 'Starts averaged over 1 h';
-          else if (lm === 'vsd_efficiency') scaling = `0.25 + 0.75 × ${f(dl.loadRatio, 3)}`;
-          else if (Number(b.ratedLossW) > 0) scaling = `(I/I<sub>n</sub>)² = ${f(dl.loadRatioSq, 3)}${dl.poleScale && Math.abs(dl.poleScale - 1) > 0.01 ? ` × ${f(dl.poleScale, 2)}` : ''}`;
+          else if (lm === 'vsd_efficiency') scaling = `0.25 + 0.75 × ${f(r, 3)}`;
+          else if (Number(b.ratedLossW) > 0) scaling = `(${f(tr.iOp, 1)} / ${f(inA, 1)})² = ${f(r * r, 3)}${dl.poleScale && Math.abs(dl.poleScale - 1) > 0.01 ? ` × ${f(dl.poleScale, 2)}` : ''}`;
           else scaling = 'Fixed while energised';
           rowsSrc.push(src);
-          h.push(`<tr><td>${esc(b.name)}</td><td class="num">${f(b.ratedLossW, 1)}</td><td class="num">${f(b.fixedLossW, 1)}</td><td>${scaling}</td><td class="num">${f(b.opLossW, 2)}</td><td>${ref(...src.refs)} <span class="cs-basis">${esc(src.basis)}</span></td><td>${grade(src.grade)}</td></tr>`);
+          h.push(`<tr><td>${esc(b.name)}</td><td class="num">${isScr ? '—' : f(inA, 1)}</td><td class="num">${f(b.ratedLossW, 1)}</td><td class="num">${f(b.fixedLossW, 1)}</td><td>${scaling}</td><td class="num">${f(b.opLossW, 2)}</td><td>${ref(...src.refs)} <span class="cs-basis">${esc(src.basis)}</span></td><td>${grade(src.grade)}</td></tr>`);
         });
         if (linkW > 0) {
-          h.push(`<tr><td>${tier.role === 'incomer' || tier.role === 'bus_coupler' ? 'Riser and bolted joints to HBB' : `Take-off link ${f(tailM, 2)} m + joint set`}</td><td class="num">—</td><td class="num">—</td><td>I²R (section 2)</td><td class="num">${f(linkW, 2)}</td><td>${ref('S2', 'S4')}</td><td>${grade('C')}</td></tr>`);
+          h.push(`<tr><td>${tier.role === 'incomer' || tier.role === 'bus_coupler' ? 'Riser and bolted joints to HBB' : `Take-off link ${f(tailM, 2)} m + joint set`}</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td>I²R (section 2)</td><td class="num">${f(linkW, 2)}</td><td>${ref('S2', 'S4')}</td><td>${grade('C')}</td></tr>`);
         }
         if (cabW > 0) {
-          h.push(`<tr><td>Internal cable ${f(tr.cableLoss.lengthM, 1)} m (${tier.cableSpec ? tier.cableSpec.cablesPerPhase + ' × ' + tier.cableSpec.csaMm2 + ' mm²/phase' : ''})</td><td class="num">—</td><td class="num">—</td><td>3·I²·R·L</td><td class="num">${f(cabW, 2)}</td><td>${ref('S5')}</td><td>${grade('C')}</td></tr>`);
+          h.push(`<tr><td>Internal cable ${f(tr.cableLoss.lengthM, 1)} m (${tier.cableSpec ? tier.cableSpec.cablesPerPhase + ' × ' + tier.cableSpec.csaMm2 + ' mm²/phase' : ''})</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td>3·I²·R·L</td><td class="num">${f(cabW, 2)}</td><td>${ref('S5')}</td><td>${grade('C')}</td></tr>`);
         }
-        h.push(`</tbody><tfoot><tr><td colspan="4">Total heat — ${esc(tier.tag)}</td><td class="num">${f(total, 2)}</td><td colspan="2"></td></tr></tfoot></table>`);
+        h.push(`</tbody><tfoot><tr><td colspan="5">Total heat — ${esc(tier.tag)}</td><td class="num">${f(total, 2)}</td><td colspan="2"></td></tr></tfoot></table>`);
         const links = [];
-        if (tier.sourceUrl) links.push(`<a href="${esc(tier.sourceUrl)}">${esc(tier.sourceRef || 'Device data')}</a>`);
-        const mfrRefs = Array.from(new Set(rowsSrc.flatMap((s) => s.refs).filter((x) => x[0] === 'M')));
-        mfrRefs.forEach((id) => links.push(`<a href="${esc(REFS[id].url)}">${esc(REFS[id].code)}</a>`));
+        if (tier.sourceUrl && !/search\.abb\.com/.test(tier.sourceUrl)) links.push(`<a href="${esc(tier.sourceUrl)}">${esc(tier.sourceRef || 'Device data')}</a>`);
+        const pages = {};
+        rowsSrc.forEach((x) => (x.pages || []).forEach((pg) => ((pages[x.refs[0]] = pages[x.refs[0]] || new Set()).add(pg))));
+        const mfrRefs = Array.from(new Set(rowsSrc.flatMap((x) => x.refs).filter((x) => x[0] === 'M')));
+        mfrRefs.forEach((id) => links.push(`<a href="${esc(REFS[id].url)}">${esc(REFS[id].code)}</a>${pages[id] ? ` p. ${esc(Array.from(pages[id]).join('; '))}` : ''}`));
         if (links.length) h.push(`<p class="cs-note">Datasheet / manufacturer data: ${links.join(' · ')}${tier.manufacturer ? ` · Basis product: ${esc(tier.manufacturer)} ${esc(tier.modelSeries || '')}` : ''}</p>`);
         h.push(`</div>`);
       });

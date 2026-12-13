@@ -33,6 +33,7 @@ window.SGState = (function () {
         switchFrameA: cloned.switchFrameA || (window.SGCatalog.getSwitchFrameSpec ? window.SGCatalog.getSwitchFrameSpec(cloned.ratedCurrentA).frameA : cloned.ratedCurrentA),
         sourceRef: cloned.sourceRef || '',
         sourceUrl: cloned.sourceUrl || '',
+        src: cloned.src || null,
         status: 'active', // 'active' | 'future' | 'standby'
         heightMm: cloned.defaultHeightMm || 250,
         ratedCurrentA: cloned.ratedCurrentA,
@@ -1317,6 +1318,13 @@ window.SGState = (function () {
         // Upgrade legacy generic fuse templates to Eaton Bussmann NH gG specs
         if ((tpl.id === 'fuse-250' || tpl.id === 'fuse-400') && existing.category === 'Fuse-Switch') {
           Object.assign(existing, window.SGCatalog.cloneTemplate(tpl));
+        } else if (tpl.manufacturer === 'ABB' && (!existing.manufacturer || existing.manufacturer === 'Generic IEC')) {
+          // Upgrade generic MCCB / DOL / star-delta library entries to the ABB datasheet versions
+          Object.keys(existing).forEach((k) => delete existing[k]);
+          Object.assign(existing, window.SGCatalog.cloneTemplate(tpl));
+        } else if (tpl.category === 'Soft Starter' && existing.category === 'Soft Starter' && !(existing.subComponents || []).some((x) => x.src)) {
+          existing.subComponents = window.SGCatalog.cloneTemplate(tpl).subComponents;
+          existing.ratedLossW = tpl.ratedLossW;
         } else {
           // Backfill structured sorting, height evidence & update legacy dead datasheet URLs
           if (!existing.manufacturer) existing.manufacturer = tpl.manufacturer || 'Generic IEC';

@@ -49,6 +49,16 @@ The **🧾 Calc Statement** buttons produce one referenced calculation document 
 8. References (BS EN / IEC / CIBSE and manufacturer documents) and evidence grades:
    **A** manufacturer datasheet for the named product, **B** typical value for the product class (replace with the selected product's declared loss), **C** engineering allowance.
 
+### Manufacturer datasheet values (grade A)
+The built-in MCCB, DOL and star-delta templates use ABB published losses, with the page cited on every line of the statement:
+- **MCCBs:** ABB Tmax XT (1SDC210099D0206), fixed-version W/pole × 3 (pp. 1/8–1/9). Plug-in / withdrawable versions dissipate more.
+- **Contactors:** ABB AF09…AF370, W/pole at AC-3 Ie and coil holding power (1SBC100214C0201, ch. 3).
+- **Manual motor starters:** ABB MS132 / MS165, W/pole at the top of the setting range (same catalogue, p. 2/29).
+- **Selections:** ABB type-2 coordination tables at 400 V for DOL (p. 13/9) and star-delta (pp. 13/66–67).
+- In star-delta run mode, KM1 and KM3 carry I/√3, so they are scaled on Ie·√3. The open star contactor KM2 counts as 0 W.
+
+Overload relays (TF/TA), control auxiliaries, and VSD / soft-starter power stages remain grade B or C. If you edit a datasheet value in the app, that line is shown as grade C "user-edited". Existing saved projects keep their old device data until the library is re-applied to their tiers.
+
 ## Tests
 - `node tests/physics.test.js` — regression tests for the physics engine, load-input modes and every built-in preset.
 - `python verify_physics.py` — independent Python cross-check of the busbar and IEC TR 60890 formulas.
