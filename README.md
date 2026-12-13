@@ -32,3 +32,9 @@ Because this application is 100% static HTML/CSS/JavaScript with zero external C
    docker run -d -p 8080:80 switchgear-heat-calc
    ```
    Or copy the folder directly into any Apache, IIS, Nginx, or SharePoint/S3 static web root.
+
+---
+
+## Tests
+- `node tests/physics.test.js` — regression tests for the physics engine, load-input modes and every built-in preset.
+- `python verify_physics.py` — independent Python cross-check of the busbar and IEC TR 60890 formulas.

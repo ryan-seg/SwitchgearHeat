@@ -1211,10 +1211,22 @@
           if (hVal !== '') tr.heightMm = Math.max(100, Number(hVal) || tr.heightMm);
           if (stVal) tr.status = stVal;
           if (phVal) tr.phases = phVal;
-          if (lpVal !== '') tr.loadPercent = Math.max(0, Number(lpVal) || 0);
+          if (lpVal !== '') {
+            // Load % applies to the canonical load model the physics engine reads:
+            // kW mode -> load factor on motor FLC; Amps mode -> % of device rating.
+            const pct = Math.max(0, Number(lpVal) || 0);
+            if (tr.loadInputMode === 'kw') {
+              tr.loadFactor = pct / 100;
+            } else {
+              tr.loadInputMode = 'amps';
+              tr.operatingCurrentA = Math.round((Number(tr.ratedCurrentA) || 0) * pct) / 100;
+              tr.loadFactor = 1.0;
+            }
+          }
           if (aVal !== '') {
-            tr.loadInputMode = 'current_a';
+            tr.loadInputMode = 'amps';
             tr.operatingCurrentA = Math.max(0, Number(aVal) || 0);
+            tr.loadFactor = 1.0;
           }
           if (pfVal !== '') tr.powerFactor = Math.min(1, Math.max(0.4, Number(pfVal) || 0.85));
         });
@@ -1294,7 +1306,7 @@
       renderAll();
     });
     document.getElementById('ms-autofit-cols').addEventListener('click', () => {
-      const usableH = Math.max(800, Number(project.config.panelHeightMm || 2200) - Number(project.config.hbbZoneHeightMm || 400) - Number(project.config.cableZoneHeightMm || 300));
+      const usableH = Math.max(800, Number(project.config.panelHeightMm || 2200) - Number(project.config.hbbChamberHeightMm || 350) - 100); // matches physics usable cubicle zone (100 mm base plinth)
       pushUndo();
       multiSelection.items.forEach((cIdx) => {
         const col = project.columns[cIdx];

@@ -854,7 +854,7 @@ window.SGXlsxExport = (function () {
     const cols = project.columns || [];
     const devLib = project.deviceLibrary || window.SGCatalog.DEFAULT_DEVICE_TEMPLATES || [];
     const marginDec = Number(cfg.hvacSafetyMarginPct || 0) / 100;
-    const jointR_uOhm = Number(cfg.boltedJointResistanceMicroOhm || 15);
+    const jointR_uOhm = Number(cfg.jointResistanceUOhm != null ? cfg.jointResistanceUOhm : (cfg.boltedJointResistanceMicroOhm != null ? cfg.boltedJointResistanceMicroOhm : 5));
     const mat = hr && hr.material ? hr.material : window.SGPhysics.MATERIALS.cu_100;
 
     // Assign unique busbar references to every HBB span and VBB segment
@@ -1263,7 +1263,7 @@ window.SGXlsxExport = (function () {
     const fuseCat = (window.SGCatalog && window.SGCatalog.HRC_FUSE_CATALOG) || [];
     const marginPct = Number(cfg.hvacSafetyMarginPct || 0);
     const marginDec = marginPct / 100;
-    const jointR_uOhm = Number(cfg.boltedJointResistanceMicroOhm || 15);
+    const jointR_uOhm = Number(cfg.jointResistanceUOhm != null ? cfg.jointResistanceUOhm : (cfg.boltedJointResistanceMicroOhm != null ? cfg.boltedJointResistanceMicroOhm : 5));
     const mat = hr && hr.material ? hr.material : window.SGPhysics.MATERIALS.cu_100;
     const rv = window.SGPhysics.calcRoomVentilation(project.room || {}, t.grandTotalKW, marginPct);
 

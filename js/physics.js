@@ -168,11 +168,22 @@ window.SGPhysics = (function () {
    */
   function calcFeederCurrent(tier, voltageV) {
     const V = Number(voltageV || 400);
-    const duty = tier.loadFactor != null ? Number(tier.loadFactor) : 1.0;
+    // Accept legacy / alias load modes ('motor_kw', 'load_pct', 'current_a') used by older saved
+    // projects and presets so they are never silently ignored.
+    const mode = tier.loadInputMode;
+    const hasPct = tier.loadPercent != null && tier.loadPercent !== '' && Number.isFinite(Number(tier.loadPercent));
+    let duty = tier.loadFactor != null ? Number(tier.loadFactor) : 1.0;
+    if (mode === 'motor_kw' && hasPct) duty = Number(tier.loadPercent) / 100;
+    if (!Number.isFinite(duty) || duty < 0) duty = 0;
     let baseAmps = 0;
 
-    if (tier.loadInputMode === 'kw') {
-      const kw = Math.max(0, Number(tier.loadKw) || 0);
+    if (mode === 'load_pct') {
+      const pct = hasPct ? Number(tier.loadPercent) : 75;
+      return Math.max(0, Number(tier.ratedCurrentA) || 0) * Math.max(0, pct) / 100;
+    }
+
+    if (mode === 'kw' || mode === 'motor_kw') {
+      const kw = Math.max(0, Number(mode === 'motor_kw' ? (tier.motorKW != null ? tier.motorKW : tier.loadKw) : tier.loadKw) || 0);
       const pf = Math.min(1, Math.max(0.1, Number(tier.powerFactor) || 0.85));
       const eff = Math.min(1, Math.max(0.1, Number(tier.efficiency) || 0.93));
       if (tier.phases === '1P' || tier.phases === '2P') {
@@ -855,8 +866,8 @@ window.SGPhysics = (function () {
     const installationType = cfg.installationType || 'freestanding';
     let effectiveAreaM2 = 0;
     if (installationType === 'wall_backed') {
-      // Front (0.9) + Top (1.4) + 2 Sides (0.9 each)
-      effectiveAreaM2 = 0.9 * (widthM * heightM) + 1.4 * (widthM * depthM) + 2 * 0.9 * (depthM * heightM);
+      // Front (0.9) + Rear covered by wall (0.5) + Top (1.4) + 2 Sides (0.9 each) — IEC TR 60890 Table III
+      effectiveAreaM2 = 0.9 * (widthM * heightM) + 0.5 * (widthM * heightM) + 1.4 * (widthM * depthM) + 2 * 0.9 * (depthM * heightM);
     } else {
       // Freestanding: Front (0.9) + Rear (0.9) + Top (1.4) + 2 Sides (0.9 each)
       effectiveAreaM2 = 2 * 0.9 * (widthM * heightM) + 1.4 * (widthM * depthM) + 2 * 0.9 * (depthM * heightM);
@@ -1286,7 +1297,7 @@ window.SGPhysics = (function () {
           fdrLoss,
           incLoss,
           icLoss,
-          icCableW: t.totalInterconnCableW,
+          icCableW: t.totalInterconnectorCableW || 0,
           auxW: t.totalAuxW,
           totalW: t.grandTotalW,
           totalKW: t.grandTotalKW,
@@ -1375,14 +1386,13 @@ window.SGPhysics = (function () {
 
       // Crude (~500 W) Screening Engine:
       // Horizontal Busbar (no take-off links or bolted joints) + simple Vertical Busbar + Devices -> rounded to nearest 500 W
-      function solveCrude(baseSc, includeFuture) {
-        const mul = includeFuture ? 1 + futurePct : 1;
+      function solveCrude(baseSc) {
         const hbbW = baseSc.hbbLossW || 0;
         const vbbW = baseSc.vbbLossW || 0;
         const busbarW = hbbW + vbbW; // No links or joints!
         const devicesW = baseSc.devicesW || 0;
         const auxW = Number(cfg.auxiliaryLossesW || 120);
-        const rawW = (busbarW + devicesW) * (includeFuture ? 1 : 1) + auxW;
+        const rawW = busbarW + devicesW + auxW;
         const rounded500W = Math.max(500, Math.round(rawW / 500) * 500);
         return {
           totalBoardA: baseSc.totalBoardA,
@@ -1588,7 +1598,7 @@ window.SGPhysics = (function () {
 
     // 2. Active Device Categories (Previous vs New)
     const activeRows = (evalRes.deviceRows || []).filter((r) => r.isActive && r.role !== 'spacer');
-    const devLib = project.deviceLibrary || (window.SGCatalog && window.SGCatalog.DEFAULT_DEVICE_LIBRARY) || [];
+    const devLib = project.deviceLibrary || (window.SGCatalog && window.SGCatalog.DEFAULT_DEVICE_TEMPLATES) || [];
 
     let prevIncW = 0;
     let newIncW = 0;
@@ -1619,11 +1629,11 @@ window.SGPhysics = (function () {
         prevIncW += Number(r.ratedLossW || 0) * poleScale;
         newIncW += Number(r.deviceLossW || 0) + Number(r.cableLossW || 0);
       } else if (isVsd) {
-        const kw = Number(tier.motorKW || (tpl && tpl.defaultKw) || 15);
+        const kw = Number(tier.loadKw || tier.motorKW || (tpl && tpl.defaultKw) || 15);
         prevVsdW += kw * 1000 * 0.06;
         newVsdW += Number(r.deviceLossW || 0);
       } else if (isStarter) {
-        const kw = Number(tier.motorKW || (tpl && tpl.defaultKw) || 15);
+        const kw = Number(tier.loadKw || tier.motorKW || (tpl && tpl.defaultKw) || 15);
         prevStarterW += kw * 1000 * 0.01;
         newStarterW += Number(r.deviceLossW || 0);
       } else {
