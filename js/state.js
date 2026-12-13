@@ -655,7 +655,58 @@ window.SGState = (function () {
     };
   }
 
+  /**
+   * Convert legacy / alias tier load fields into the canonical form the physics engine,
+   * UI and reports all understand: loadInputMode 'kw' (loadKw × loadFactor) or 'amps'
+   * (operatingCurrentA × loadFactor).
+   */
+  function normalizeTierLoad(tier) {
+    if (!tier || typeof tier !== 'object') return tier;
+    const pct = tier.loadPercent != null && tier.loadPercent !== '' && Number.isFinite(Number(tier.loadPercent))
+      ? Number(tier.loadPercent) : null;
+    if (tier.loadInputMode === 'motor_kw') {
+      tier.loadInputMode = 'kw';
+      if (Number(tier.motorKW) > 0) tier.loadKw = Number(tier.motorKW);
+      if (pct != null) tier.loadFactor = pct / 100;
+    } else if (tier.loadInputMode === 'load_pct') {
+      tier.loadInputMode = 'amps';
+      tier.operatingCurrentA = Math.round(Math.max(0, Number(tier.ratedCurrentA) || 0) * (pct != null ? pct : 75)) / 100;
+      tier.loadFactor = 1.0;
+    } else if (tier.loadInputMode === 'current_a') {
+      tier.loadInputMode = 'amps';
+    }
+    delete tier.motorKW;
+    delete tier.loadPercent;
+    return tier;
+  }
+
+  /** Map legacy config key names onto the canonical keys read by the physics engine. */
+  function normalizeConfig(cfg) {
+    if (!cfg) return cfg;
+    if (cfg.boltedJointResistanceMicroOhm != null) {
+      if (cfg.jointResistanceUOhm == null) cfg.jointResistanceUOhm = Number(cfg.boltedJointResistanceMicroOhm);
+      delete cfg.boltedJointResistanceMicroOhm;
+    }
+    if (cfg.hbbZoneHeightMm != null) {
+      if (cfg.hbbChamberHeightMm == null) cfg.hbbChamberHeightMm = Number(cfg.hbbZoneHeightMm);
+      delete cfg.hbbZoneHeightMm;
+    }
+    if (cfg.jointResistanceUOhm == null) cfg.jointResistanceUOhm = 5;
+    if (cfg.hbbChamberHeightMm == null) cfg.hbbChamberHeightMm = 350;
+    if (cfg.takeoffTailLengthM == null) cfg.takeoffTailLengthM = 0.35;
+    if (cfg.neutralCurrentRatio == null) cfg.neutralCurrentRatio = 0.1;
+    if (cfg.globalFutureGrowthPct == null) cfg.globalFutureGrowthPct = 0;
+    return cfg;
+  }
+
   function ensureExtras(project) {
+    if (project.config) normalizeConfig(project.config);
+    (project.columns || []).forEach((col) =>
+      (col.tiers || []).forEach((t) => {
+        normalizeTierLoad(t);
+        if (window.SGPhysics && window.SGPhysics.syncVsdAccessories) window.SGPhysics.syncVsdAccessories(t);
+      })
+    );
     if (!project.uiMode) project.uiMode = 'detailed'; // 'simple' | 'detailed'
     project.simpleMode = Object.assign(createDefaultSimpleMode(), project.simpleMode || {});
     if (!Array.isArray(project.simpleMode.tierGrid) || project.simpleMode.tierGrid.length === 0) {
@@ -1433,7 +1484,7 @@ window.SGState = (function () {
           makeTierFromTemplate('hrc-20-0', { id: 'l2-f20-1', tag: 'F-604', description: '20A Outgoing HRC Fuse (20NHG0B)', loadInputMode: 'load_pct', loadPercent: 60, heightMm: 220 }, lib),
         ]),
         mkCol(8, 'COL-08 Spare / Interconn', [
-          makeTierFromTemplate('spare-blank', { id: 'l2-sp-1', tag: 'SPARE-1', description: 'Future Expansion / Spare Cubicle', heightMm: 600 }, lib),
+          makeTierFromTemplate('spare-space', { id: 'l2-sp-1', tag: 'SPARE-1', description: 'Future Expansion / Spare Cubicle', heightMm: 600 }, lib),
         ]),
       ],
       deviceLibrary: lib,
@@ -1449,12 +1500,15 @@ window.SGState = (function () {
       reportConfig: createDefaultReportConfig(),
       pinnedBaseline: null,
     };
+    ensureExtras(project);
     syncDetailedToSimple(project);
     project.uiMode = 'detailed';
     return project;
   }
 
   return {
+    normalizeTierLoad,
+    normalizeConfig,
     uid,
     makeTierFromTemplate,
     createDefaultProject,

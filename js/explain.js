@@ -776,32 +776,48 @@ window.SGExplain = (function () {
             ? `N-1 Firm Transfer active → supplying ${tier.remoteBoardName || 'MSB-B'} at ${tier.n1TransferCurrentA} A.`
             : `Normal operation → transfer set to ${tier.normalTransferCurrentA || 0} A.`,
         });
-      } else if (tier.loadInputMode === 'kw') {
-        const is1or2P = tier.phases === '1P' || tier.phases === '2P';
-        const vPh = cfg.voltageV / Math.sqrt(3);
-        const rawA = is1or2P
-          ? (tier.loadKw * 1000) / (vPh * tier.powerFactor * tier.efficiency)
-          : (tier.loadKw * 1000) / (Math.sqrt(3) * cfg.voltageV * tier.powerFactor * tier.efficiency);
-        const growthMul = evalRes.includeFuture && tier.status === 'active' && cfg.globalFutureGrowthPct > 0 ? 1 + cfg.globalFutureGrowthPct / 100 : 1;
-        const phLabel = tier.phases === '1P' ? `1-Phase (${Math.round(vPh)}V · 1 fuse/pole)` : tier.phases === '2P' ? `Double Pole 2P (${Math.round(vPh)}V · 2 fuses/poles)` : `3-Phase (${cfg.voltageV}V · 3 fuses/poles)`;
-        steps.push({
-          label: `Step 1 — Operating Current I_op from Load Power (${phLabel})`,
-          math: is1or2P
-            ? `I_flc(${tier.phases}) = (${tier.loadKw} × 1000) / (${fmt(vPh, 1)}V × ${tier.powerFactor} × ${tier.efficiency}) = ${fmt(rawA, 1)} A → × Duty(${tier.loadFactor})${growthMul > 1 ? ` × Future(${fmt(growthMul, 2)})` : ''} = ${fmt(tr.iOp, 1)} A`
-            : `I_flc(3P) = (${tier.loadKw} × 1000) / (√3 × ${cfg.voltageV}V × ${tier.powerFactor} × ${tier.efficiency}) = ${fmt(rawA, 1)} A → × Duty(${tier.loadFactor})${growthMul > 1 ? ` × Future(${fmt(growthMul, 2)})` : ''} = ${fmt(tr.iOp, 1)} A`,
-          note: isFutureOff
-            ? 'Tier is marked FUTURE and off in this scenario → 0 A.'
-            : `${fmt(dl.loadRatio * 100, 1)}% of ${tier.ratedCurrentA} A rated device${tier.frameSize ? ' (' + tier.frameSize + ')' : ''}.${is1or2P ? ` Contributes ${fmt(tr.iOp / 3, 1)} A/ph equivalent to 3P busbars & incomer.` : ''}`,
-        });
       } else {
-        const is1or2P = tier.phases === '1P' || tier.phases === '2P';
-        const growthMul = evalRes.includeFuture && tier.status === 'active' && cfg.globalFutureGrowthPct > 0 ? 1 + cfg.globalFutureGrowthPct / 100 : 1;
+        const d = tr.currentDetail || window.SGPhysics.calcFeederCurrentDetail(tier, cfg.voltageV);
+        const is1or2P = d.is1or2P;
+        const vPh = cfg.voltageV / Math.sqrt(3);
+        const phLabel = tier.phases === '1P' ? `1-Phase (${Math.round(vPh)}V · 1 fuse/pole)` : tier.phases === '2P' ? `Double Pole 2P (${Math.round(vPh)}V · 2 fuses/poles)` : `3-Phase (${cfg.voltageV}V · 3 fuses/poles)`;
+        const busNote = is1or2P ? ` Contributes ${fmt(tr.iOp / 3, 1)} A/ph equivalent to 3P busbars & incomer.` : '';
+        let base;
+        if (d.mode === 'kw') {
+          base = is1or2P
+            ? `I_FLC = (${d.kw} × 1000) / (${fmt(vPh, 1)}V × ${d.pf} × ${d.eff}) = ${fmt(d.iFlcA, 1)} A`
+            : `I_FLC = (${d.kw} × 1000) / (√3 × ${cfg.voltageV}V × ${d.pf} × ${d.eff}) = ${fmt(d.iFlcA, 1)} A`;
+        } else if (d.mode === 'load_pct') {
+          base = `I_base = ${fmt(d.iBaseA, 1)} A rating`;
+        } else {
+          base = `I_base = ${fmt(d.iBaseA, 1)} A (entered)`;
+        }
+        let run;
+        let runNote = '';
+        if (d.kind === 'starter' && d.mode === 'kw') {
+          const m = d.noLoadPct / 100;
+          run = `I_run = I_FLC × √(m² + (1 − m²)·p²) = ${fmt(d.iFlcA, 1)} × √(${fmt(m, 2)}² + ${fmt(1 - m * m, 3)} × ${fmt(d.loadFraction, 2)}²) = ${fmt(d.iFlcA * Math.sqrt(m * m + (1 - m * m) * d.loadFraction * d.loadFraction), 1)} A`;
+          runNote = ' Direct-connected motors keep drawing magnetising current at part load, so current falls more slowly than power.';
+        } else if (d.kind === 'vsd' && d.mode === 'kw') {
+          run = `I_run = I_FLC × p × √(1 + THDi²) = ${fmt(d.iFlcA, 1)} × ${fmt(d.loadFraction, 2)} × √(1 + ${fmt(d.thdiPct / 100, 2)}²) = ${fmt(d.iFlcA * d.loadFraction * d.harmonicFactor, 1)} A`;
+          runNote = ' Drive input current follows real power (magnetising current is supplied from the DC link); rectifier harmonics raise the RMS current seen by fuses, links and busbars.';
+        } else {
+          run = `I_run = ${fmt(d.iBaseA, 1)} × p(${fmt(d.loadFraction, 2)}) = ${fmt(d.iBaseA * d.loadFraction, 1)} A`;
+        }
+        const growthMul = d.futureFactor || 1;
+        const parts = [base, run];
+        if (growthMul > 1) parts.push(`× Future(${fmt(growthMul, 2)}) = ${fmt(d.iRunA, 1)} A`);
+        if (d.hasDutyAdjustment) {
+          parts.push(
+            `I_eq = √(d·I_run²${d.startDutyFrac > 0 ? ' + (n·t/3600)·(k·I_FLC)²' : ''}) = √(${fmt(d.runFraction, 2)} × ${fmt(d.iRunA, 1)}²${d.startDutyFrac > 0 ? ` + (${d.startsPerHour}×${d.startTimeS}/3600) × (${d.startMultiple} × ${fmt(d.iFlcA, 1)})²` : ''}) = ${fmt(tr.iOp, 1)} A`
+          );
+        }
         steps.push({
-          label: `Step 1 — Operating Current I_op (Direct Amperes, ${tier.phases || '3P'})`,
-          math: `I_op = ${tier.operatingCurrentA} A × Duty(${tier.loadFactor})${growthMul > 1 ? ` × Future(${fmt(growthMul, 2)})` : ''} = ${fmt(tr.iOp, 1)} A`,
+          label: `Step 1 — Operating Current I_op (${phLabel})`,
+          math: parts.join('   →   '),
           note: isFutureOff
             ? 'Tier is marked FUTURE and off in this scenario → 0 A.'
-            : `${fmt(dl.loadRatio * 100, 1)}% of ${tier.ratedCurrentA} A rated device${tier.frameSize ? ' (' + tier.frameSize + ')' : ''}.${is1or2P ? ` Contributes ${fmt(tr.iOp / 3, 1)} A/ph equivalent to 3P busbars & incomer.` : ''}`,
+            : `${fmt(dl.loadRatio * 100, 1)}% of ${tier.ratedCurrentA} A rated device${tier.frameSize ? ' (' + tier.frameSize + ')' : ''}.${runNote}${d.hasDutyAdjustment ? ' I_eq is the RMS (thermal-equivalent) current over the hour, combining running time and starting I²t; it is used for every I²R loss on this circuit.' : ''}${busNote}`,
         });
       }
 

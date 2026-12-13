@@ -166,27 +166,187 @@ window.SGPhysics = (function () {
   /**
    * Compute operating current for a feeder/tier given either direct Amps or kW/PF/Efficiency
    */
-  function calcFeederCurrent(tier, voltageV) {
-    const V = Number(voltageV || 400);
-    const duty = tier.loadFactor != null ? Number(tier.loadFactor) : 1.0;
-    let baseAmps = 0;
+  /**
+   * Motor-control categories and their typical starting characteristics.
+   *  k  = starting current as a multiple of motor full-load current (FLC)
+   *  t  = typical acceleration time (s)
+   * DOL: locked-rotor current 6–8 × FLC (IE3 motors at the top of that range).
+   * Star-Delta: star connection draws ~1/3 of DOL current (≈ 2–2.7 × FLC) for longer.
+   * Soft starter: current-limit ramp 3–4 × FLC.
+   * VSD: current-limited ramp (≤ 1.5 × FLC) — no meaningful starting I²t; not modelled.
+   */
+  const STARTER_DEFAULTS = {
+    'DOL Starter': { kind: 'starter', k: 7.0, t: 5 },
+    'Star-Delta Starter': { kind: 'starter', k: 2.5, t: 10 },
+    'Soft Starter': { kind: 'starter', k: 3.5, t: 12 },
+    'VSD / Inverter': { kind: 'vsd', k: 1.0, t: 0 },
+  };
+  const DEFAULT_NO_LOAD_PCT = 35; // induction motor magnetising (no-load) current, % of FLC
+  const DEFAULT_VSD_THDI_PCT = 35; // 6-pulse drive with DC-link choke
 
-    if (tier.loadInputMode === 'kw') {
-      const kw = Math.max(0, Number(tier.loadKw) || 0);
+  function motorKindOf(tier) {
+    const d = STARTER_DEFAULTS[tier && tier.category];
+    return d ? d.kind : null;
+  }
+
+  function finiteOr(v, dflt) {
+    if (v === '' || v == null) return dflt;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : dflt;
+  }
+
+  /**
+   * Full working of a feeder's current. Returns the running current and the
+   * thermal-equivalent (RMS over the duty cycle) current used for all I²R heat.
+   *
+   *  Starters (kW mode): I_run = I_FLC · √(m² + (1 − m²)·p²)   (magnetising current floor m)
+   *  VSDs (kW mode):     I_run = I_FLC · p · √(1 + THDi²)        (input current ∝ real power + harmonics)
+   *  Other loads:        I_run = I_base · p
+   *  Thermal equivalent: I_eq  = √( d·I_run² + (n·t/3600)·(k·I_FLC)² )
+   *     d = running-time fraction, n = starts/hour, t = start time, k = start current multiple
+   */
+  function calcFeederCurrentDetail(tier, voltageV) {
+    const V = Number(voltageV || 400);
+    // Accept legacy / alias load modes ('motor_kw', 'load_pct', 'current_a') used by older saved
+    // projects and presets so they are never silently ignored.
+    const mode = tier.loadInputMode;
+    const hasPct = tier.loadPercent != null && tier.loadPercent !== '' && Number.isFinite(Number(tier.loadPercent));
+    let duty = tier.loadFactor != null ? Number(tier.loadFactor) : 1.0;
+    if (mode === 'motor_kw' && hasPct) duty = Number(tier.loadPercent) / 100;
+    if (!Number.isFinite(duty) || duty < 0) duty = 0;
+
+    const kind = motorKindOf(tier);
+    const defs = STARTER_DEFAULTS[tier.category] || null;
+    const is1or2P = tier.phases === '1P' || tier.phases === '2P';
+    const out = {
+      mode: mode === 'motor_kw' ? 'kw' : mode === 'load_pct' ? 'load_pct' : mode === 'kw' ? 'kw' : 'amps',
+      kind,
+      is1or2P,
+      loadFraction: duty,
+      kw: 0,
+      pf: 0,
+      eff: 0,
+      iFlcA: 0,
+      iBaseA: 0,
+      noLoadPct: null,
+      magnetisingFactor: 1,
+      thdiPct: null,
+      harmonicFactor: 1,
+      iRunA: 0,
+      runFraction: 1,
+      startsPerHour: 0,
+      startMultiple: defs ? defs.k : 0,
+      startTimeS: defs ? defs.t : 0,
+      startDutyFrac: 0,
+      iStartA: 0,
+      iEqA: 0,
+    };
+
+    if (out.mode === 'load_pct') {
+      const pct = hasPct ? Number(tier.loadPercent) : 75;
+      out.iBaseA = Math.max(0, Number(tier.ratedCurrentA) || 0);
+      out.loadFraction = Math.max(0, pct) / 100;
+      out.iFlcA = out.iBaseA;
+      out.iRunA = out.iBaseA * out.loadFraction;
+    } else if (out.mode === 'kw') {
+      const kw = Math.max(0, Number(mode === 'motor_kw' ? (tier.motorKW != null ? tier.motorKW : tier.loadKw) : tier.loadKw) || 0);
       const pf = Math.min(1, Math.max(0.1, Number(tier.powerFactor) || 0.85));
       const eff = Math.min(1, Math.max(0.1, Number(tier.efficiency) || 0.93));
-      if (tier.phases === '1P' || tier.phases === '2P') {
-        const vPh = V / Math.sqrt(3);
-        baseAmps = (kw * 1000) / (vPh * pf * eff);
+      out.kw = kw;
+      out.pf = pf;
+      out.eff = eff;
+      out.iFlcA = is1or2P ? (kw * 1000) / ((V / Math.sqrt(3)) * pf * eff) : (kw * 1000) / (Math.sqrt(3) * V * pf * eff);
+      out.iBaseA = out.iFlcA;
+      if (kind === 'starter') {
+        // Direct-connected induction motor: reactive magnetising current does not fall with load.
+        const m = Math.min(0.8, Math.max(0, finiteOr(tier.noLoadCurrentPct, DEFAULT_NO_LOAD_PCT) / 100));
+        out.noLoadPct = m * 100;
+        out.magnetisingFactor = duty > 0 ? Math.sqrt(m * m + (1 - m * m) * duty * duty) / duty : 0;
+        out.iRunA = duty > 0 ? out.iFlcA * Math.sqrt(m * m + (1 - m * m) * duty * duty) : 0;
+      } else if (kind === 'vsd') {
+        // Drive input: real power only (magnetising current circulates in the DC link), plus
+        // rectifier harmonic current which adds to the RMS value seen by fuses, busbars & incomers.
+        const thd = Math.max(0, finiteOr(tier.vsdThdiPct, DEFAULT_VSD_THDI_PCT)) / 100;
+        out.thdiPct = thd * 100;
+        out.harmonicFactor = Math.sqrt(1 + thd * thd);
+        out.iRunA = out.iFlcA * duty * out.harmonicFactor;
       } else {
-        baseAmps = (kw * 1000) / (Math.sqrt(3) * V * pf * eff);
+        out.iRunA = out.iFlcA * duty;
       }
     } else {
-      baseAmps = Math.max(0, Number(tier.operatingCurrentA) || 0);
+      out.iBaseA = Math.max(0, Number(tier.operatingCurrentA) || 0);
+      out.iFlcA = out.iBaseA;
+      out.iRunA = out.iBaseA * duty;
     }
 
-    return baseAmps * duty;
+    // Time-based duty and starting I²t → thermal-equivalent current
+    out.runFraction = Math.min(1, Math.max(0, finiteOr(tier.runTimePct, 100) / 100));
+    if (kind === 'starter') {
+      out.startsPerHour = Math.max(0, finiteOr(tier.startsPerHour, 0));
+      out.startMultiple = Math.max(0, finiteOr(tier.startCurrentMultiple, defs.k));
+      out.startTimeS = Math.max(0, finiteOr(tier.startTimeS, defs.t));
+      out.startDutyFrac = Math.min(1, (out.startsPerHour * out.startTimeS) / 3600);
+      out.iStartA = out.startMultiple * out.iFlcA;
+    }
+    out.iEqA = Math.sqrt(out.runFraction * out.iRunA * out.iRunA + out.startDutyFrac * out.iStartA * out.iStartA);
+    out.hasDutyAdjustment = out.runFraction < 0.9999 || out.startDutyFrac > 0;
+    return out;
   }
+
+  /** Thermal-equivalent operating current (A) used for every I²R calculation. */
+  function calcFeederCurrent(tier, voltageV) {
+    return calcFeederCurrentDetail(tier, voltageV).iEqA;
+  }
+
+  /**
+   * VSD accessories that sit inside the cubicle. Losses at drive rated current, as a % of motor kW
+   * (typical manufacturer data), with a minimum per item. Modelled as I²R sub-components so every
+   * report and spreadsheet picks them up automatically.
+   */
+  const VSD_ACCESSORIES = {
+    input: {
+      none: null,
+      ac_reactor_3: { name: 'Input AC Line Reactor (3% Z)', pct: 0.4, minW: 15 },
+      ac_reactor_5: { name: 'Input AC Line Reactor (5% Z)', pct: 0.55, minW: 20 },
+    },
+    output: {
+      none: null,
+      dvdt: { name: 'Output dV/dt Filter', pct: 0.4, minW: 15 },
+      sine: { name: 'Output Sine-Wave Filter', pct: 1.2, minW: 40 },
+    },
+    emc: { name: 'External EMC / RFI Filter', pct: 0.15, minW: 5 },
+  };
+
+  /** Rebuild a VSD tier's accessory sub-components from its vsdInputReactor / vsdOutputFilter / vsdEmcFilter fields. */
+  function syncVsdAccessories(tier) {
+    if (!tier || motorKindOf(tier) !== 'vsd') return tier;
+    const base = Array.isArray(tier.subComponents) ? tier.subComponents.filter((sc) => !sc.accessory) : [];
+    const kw = Number(tier.loadKw) || Number(tier.defaultKw) || (Math.sqrt(3) * 400 * (Number(tier.ratedCurrentA) || 0) * 0.9) / 1000;
+    const inA = Number(tier.ratedCurrentA) || 1;
+    const mk = (key, spec) => ({
+      name: spec.name,
+      accessory: key,
+      ratedCurrentA: inA,
+      ratedLossW: Math.round(Math.max(spec.minW, (kw * 1000 * spec.pct) / 100) * 10) / 10,
+      fixedLossW: 0,
+    });
+    const add = [];
+    const inSpec = VSD_ACCESSORIES.input[tier.vsdInputReactor || 'none'];
+    const outSpec = VSD_ACCESSORIES.output[tier.vsdOutputFilter || 'none'];
+    if (inSpec) add.push(mk('input', inSpec));
+    if (tier.vsdEmcFilter) add.push(mk('emc', VSD_ACCESSORIES.emc));
+    if (outSpec) add.push(mk('output', outSpec));
+    if (base.length === 0 && add.length === 0) return tier;
+    if (base.length === 0) {
+      // Single-line device: lift its own loss into a sub-component so accessories can sit alongside it.
+      base.push({ name: tier.description || 'VSD', ratedCurrentA: inA, ratedLossW: Number(tier.ratedLossW) || 0, fixedLossW: Number(tier.fixedLossW) || 0, lossModel: tier.lossModel || 'vsd_efficiency' });
+    }
+    tier.subComponents = base.concat(add);
+    return tier;
+  }
+
+  // Effective SCR forward drop per phase (threshold + slope at start current), V
+  const SCR_START_VOLT_DROP = 1.5;
 
   /**
    * Compute heat loss of a protective device or starter at operating current Iop
@@ -266,11 +426,34 @@ window.SGPhysics = (function () {
       });
     }
 
+    // Soft starter with bypass: during each start the thyristors (not the bypass contacts) carry the
+    // ramp current, dissipating ≈ 3 × V_T × I_start. Averaged over the hour and booked as a fixed allowance.
+    let scrStartW = 0;
+    if (
+      device.role === 'feeder' &&
+      device.category === 'Soft Starter' &&
+      Array.isArray(device.subComponents) &&
+      device.subComponents.some((sc) => sc.lossModel === 'bypassed_soft_starter')
+    ) {
+      const det = calcFeederCurrentDetail(device, voltageV);
+      if (det.startDutyFrac > 0 && det.iStartA > 0) {
+        scrStartW = Math.round(3 * SCR_START_VOLT_DROP * det.iStartA * det.startDutyFrac * 100) / 100;
+        pFixedW += scrStartW;
+        breakdown.push({
+          name: `Soft-start SCR conduction (${det.startsPerHour}/h × ${det.startTimeS}s @ ${det.iStartA.toFixed(0)} A, averaged)`,
+          ratedLossW: 0,
+          fixedLossW: scrStartW,
+          opLossW: scrStartW,
+        });
+      }
+    }
+
     return {
       iOp,
       iRated,
       loadRatio,
       loadRatioSq,
+      scrStartW,
       activePoles,
       nativePoles,
       poleScale,
@@ -368,6 +551,7 @@ window.SGPhysics = (function () {
 
         // Special handling for Interconnector feeder & Spacer/Placeholder bays
         let iOp = 0;
+        let currentDetail = null;
         if (tier.role === 'spacer') {
           isActive = tier.status !== 'standby' && (Number(tier.fixedLossW) || 0) > 0;
           iOp = 0;
@@ -386,9 +570,13 @@ window.SGPhysics = (function () {
           iOp = 0;
         } else {
           // Standard outgoing feeder / starter
-          iOp = isActive ? calcFeederCurrent(tier, voltageV) : 0;
+          if (isActive) {
+            currentDetail = calcFeederCurrentDetail(tier, voltageV);
+            iOp = currentDetail.iEqA;
+          }
           if (isActive && tier.status === 'active' && futureGrowthPct > 0 && tier.role === 'feeder') {
             iOp = iOp * (1 + futureGrowthPct);
+            if (currentDetail) currentDetail = Object.assign({}, currentDetail, { futureFactor: 1 + futureGrowthPct, iRunA: currentDetail.iRunA * (1 + futureGrowthPct) });
           }
         }
 
@@ -444,6 +632,7 @@ window.SGPhysics = (function () {
           deviceLoss,
           takeoffLossW,
           cableLoss,
+          currentDetail,
         };
       });
 
@@ -783,9 +972,15 @@ window.SGPhysics = (function () {
         colCableW += tr.cableLoss ? tr.cableLoss.totalW : 0;
         totalTakeoffAndJointW += tr.takeoffLossW || 0;
 
-        if (tr.isActive && tr.tier.role !== 'spacer' && tr.iOp > (Number(tr.tier.ratedCurrentA) || 1) * 1.002) {
-          const wText = `${tr.tier.tag} (${cr.col.name}): Operating current ${tr.iOp.toFixed(0)} A exceeds device rating ${tr.tier.ratedCurrentA} A.`;
+        const ratedA = Number(tr.tier.ratedCurrentA) || 1;
+        const runA = tr.currentDetail ? tr.currentDetail.iRunA : tr.iOp;
+        if (tr.isActive && tr.tier.role !== 'spacer' && runA > ratedA * 1.002) {
+          const wText = `${tr.tier.tag} (${cr.col.name}): Operating current ${runA.toFixed(0)} A exceeds device rating ${tr.tier.ratedCurrentA} A.`;
           warnings.push({ text: wText, target: { type: 'tier', colIndex: cr.colIndex, tierIndex: tr.tierIndex, tab: 'sld', focusId: 't-rated-a' }, toString() { return this.text; } });
+        } else if (tr.isActive && tr.currentDetail && tr.currentDetail.startDutyFrac > 0 && tr.iOp > ratedA * 1.002) {
+          const d = tr.currentDetail;
+          const wText = `${tr.tier.tag} (${cr.col.name}): ${d.startsPerHour} starts/h × ${d.startTimeS}s at ${d.startMultiple}×FLC gives a thermal-equivalent current of ${tr.iOp.toFixed(0)} A, above the ${tr.tier.ratedCurrentA} A rating — check the starter's permitted starts per hour (IEC 60947-4-1 intermittent duty class).`;
+          warnings.push({ text: wText, target: { type: 'tier', colIndex: cr.colIndex, tierIndex: tr.tierIndex, tab: 'sld', focusId: 't-starts' }, toString() { return this.text; } });
         }
 
         if (tr.tier.role === 'spacer') {
@@ -831,6 +1026,8 @@ window.SGPhysics = (function () {
           totalRowW: devW + (tr.takeoffLossW || 0) + (tr.cableLoss ? tr.cableLoss.totalW : 0),
           takeoffElevationMm: Math.round(panelHeightMm - tr.yCenterMm),
           breakdown: tr.deviceLoss ? tr.deviceLoss.breakdown : [],
+          scrStartW: tr.deviceLoss ? tr.deviceLoss.scrStartW || 0 : 0,
+          currentDetail: tr.currentDetail || null,
         });
       });
 
@@ -855,8 +1052,8 @@ window.SGPhysics = (function () {
     const installationType = cfg.installationType || 'freestanding';
     let effectiveAreaM2 = 0;
     if (installationType === 'wall_backed') {
-      // Front (0.9) + Top (1.4) + 2 Sides (0.9 each)
-      effectiveAreaM2 = 0.9 * (widthM * heightM) + 1.4 * (widthM * depthM) + 2 * 0.9 * (depthM * heightM);
+      // Front (0.9) + Rear covered by wall (0.5) + Top (1.4) + 2 Sides (0.9 each) — IEC TR 60890 Table III
+      effectiveAreaM2 = 0.9 * (widthM * heightM) + 0.5 * (widthM * heightM) + 1.4 * (widthM * depthM) + 2 * 0.9 * (depthM * heightM);
     } else {
       // Freestanding: Front (0.9) + Rear (0.9) + Top (1.4) + 2 Sides (0.9 each)
       effectiveAreaM2 = 2 * 0.9 * (widthM * heightM) + 1.4 * (widthM * depthM) + 2 * 0.9 * (depthM * heightM);
@@ -1286,7 +1483,7 @@ window.SGPhysics = (function () {
           fdrLoss,
           incLoss,
           icLoss,
-          icCableW: t.totalInterconnCableW,
+          icCableW: t.totalInterconnectorCableW || 0,
           auxW: t.totalAuxW,
           totalW: t.grandTotalW,
           totalKW: t.grandTotalKW,
@@ -1375,14 +1572,13 @@ window.SGPhysics = (function () {
 
       // Crude (~500 W) Screening Engine:
       // Horizontal Busbar (no take-off links or bolted joints) + simple Vertical Busbar + Devices -> rounded to nearest 500 W
-      function solveCrude(baseSc, includeFuture) {
-        const mul = includeFuture ? 1 + futurePct : 1;
+      function solveCrude(baseSc) {
         const hbbW = baseSc.hbbLossW || 0;
         const vbbW = baseSc.vbbLossW || 0;
         const busbarW = hbbW + vbbW; // No links or joints!
         const devicesW = baseSc.devicesW || 0;
         const auxW = Number(cfg.auxiliaryLossesW || 120);
-        const rawW = (busbarW + devicesW) * (includeFuture ? 1 : 1) + auxW;
+        const rawW = busbarW + devicesW + auxW;
         const rounded500W = Math.max(500, Math.round(rawW / 500) * 500);
         return {
           totalBoardA: baseSc.totalBoardA,
@@ -1462,11 +1658,12 @@ window.SGPhysics = (function () {
     const n1TransferA = hasInterconn ? Math.max(0, Number(sm.n1TransferA) || 0) : 0;
 
     // Per-unit operating currents
+    // Same motor current model as Detailed Mode (magnetising floor for starters, harmonics for VSDs)
     const iDolBase = dolTpl.defaultKw
-      ? ((dolTpl.defaultKw * 1000) / (Math.sqrt(3) * V * 0.86 * 0.93)) * loadPct
+      ? calcFeederCurrent({ category: dolTpl.category, phases: '3P', loadInputMode: 'kw', loadKw: dolTpl.defaultKw, powerFactor: 0.86, efficiency: 0.93, loadFactor: loadPct }, V)
       : dolTpl.ratedCurrentA * loadPct;
     const iVsdBase = vsdTpl.defaultKw
-      ? ((vsdTpl.defaultKw * 1000) / (Math.sqrt(3) * V * 0.95 * 0.94)) * loadPct
+      ? calcFeederCurrent({ category: vsdTpl.category, phases: '3P', loadInputMode: 'kw', loadKw: vsdTpl.defaultKw, powerFactor: 0.95, efficiency: 0.94, loadFactor: loadPct }, V)
       : vsdTpl.ratedCurrentA * loadPct;
     const iFdrBase = fdrTpl.ratedCurrentA * loadPct;
 
@@ -1588,7 +1785,7 @@ window.SGPhysics = (function () {
 
     // 2. Active Device Categories (Previous vs New)
     const activeRows = (evalRes.deviceRows || []).filter((r) => r.isActive && r.role !== 'spacer');
-    const devLib = project.deviceLibrary || (window.SGCatalog && window.SGCatalog.DEFAULT_DEVICE_LIBRARY) || [];
+    const devLib = project.deviceLibrary || (window.SGCatalog && window.SGCatalog.DEFAULT_DEVICE_TEMPLATES) || [];
 
     let prevIncW = 0;
     let newIncW = 0;
@@ -1619,11 +1816,11 @@ window.SGPhysics = (function () {
         prevIncW += Number(r.ratedLossW || 0) * poleScale;
         newIncW += Number(r.deviceLossW || 0) + Number(r.cableLossW || 0);
       } else if (isVsd) {
-        const kw = Number(tier.motorKW || (tpl && tpl.defaultKw) || 15);
+        const kw = Number(tier.loadKw || tier.motorKW || (tpl && tpl.defaultKw) || 15);
         prevVsdW += kw * 1000 * 0.06;
         newVsdW += Number(r.deviceLossW || 0);
       } else if (isStarter) {
-        const kw = Number(tier.motorKW || (tpl && tpl.defaultKw) || 15);
+        const kw = Number(tier.loadKw || tier.motorKW || (tpl && tpl.defaultKw) || 15);
         prevStarterW += kw * 1000 * 0.01;
         newStarterW += Number(r.deviceLossW || 0);
       } else {
@@ -1745,6 +1942,12 @@ window.SGPhysics = (function () {
     calcBusbarResistance,
     calcBusbarLossPerMetre,
     calcFeederCurrent,
+    calcFeederCurrentDetail,
+    syncVsdAccessories,
+    STARTER_DEFAULTS,
+    VSD_ACCESSORIES,
+    DEFAULT_NO_LOAD_PCT,
+    DEFAULT_VSD_THDI_PCT,
     calcDeviceLoss,
     calcCableLoss,
     calcRoomVentilation,

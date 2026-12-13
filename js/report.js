@@ -921,7 +921,7 @@ window.SGReport = (function () {
     const voltageLL = Number(cfg.voltageV || 400);
     const voltagePh = voltageLL / Math.sqrt(3);
     const boardRdf = Number(cfg.diversityFactorRDF || 0.9);
-    const jointR_uOhm = Number(cfg.boltedJointResistanceMicroOhm || 15);
+    const jointR_uOhm = Number(cfg.jointResistanceUOhm != null ? cfg.jointResistanceUOhm : (cfg.boltedJointResistanceMicroOhm != null ? cfg.boltedJointResistanceMicroOhm : 5));
 
     // Busbar physics for narrative (Conservative 90°C vs IEC configured temp)
     const busTempC = isCons ? 90 : (hr ? hr.tempC : bb.operatingTempC);
@@ -1042,7 +1042,7 @@ window.SGReport = (function () {
     }
 
     // Helper: Look up original tier object & device template so NO metadata is ever lost
-    const devLib = activeProject.deviceLibrary || project.deviceLibrary || window.SGCatalog.DEFAULT_DEVICE_LIBRARY || [];
+    const devLib = activeProject.deviceLibrary || project.deviceLibrary || window.SGCatalog.DEFAULT_DEVICE_TEMPLATES || [];
     function findTemplate(tplId) {
       if (!tplId) return null;
       return devLib.find((x) => x.id === tplId) || null;
@@ -1079,9 +1079,9 @@ window.SGReport = (function () {
     function enrichRow(r) {
       const tier = getOrigTier(r) || {};
       const tpl = findTemplate(tier.templateId || r.templateId);
-      const phasesStr = tier.phases || (tpl && tpl.phaseType) || '3P';
+      const phasesStr = tier.phases || (tpl && tpl.phases) || '3P';
       const activePoles = phasesStr === '1P' ? 1 : phasesStr === '2P' ? 2 : 3;
-      const nativePhases = (tpl && tpl.phaseType) || '3P';
+      const nativePhases = (tpl && tpl.phases) || '3P';
       const nativePoles = nativePhases === '1P' ? 1 : nativePhases === '2P' ? 2 : 3;
       const poleScale = activePoles / nativePoles;
       const ratedIn = Math.max(1, Number(r.ratedCurrentA || tier.ratedCurrentA || 1));
@@ -1097,21 +1097,27 @@ window.SGReport = (function () {
         iOpExplain = `Σ downstream diversified loads = ${r.iOp.toFixed(1)} A`;
       } else if (r.role === 'interconnector') {
         iOpExplain = `N-1 transfer = ${r.iOp.toFixed(1)} A`;
-      } else if (tier.loadInputMode === 'motor_kw' || (Number(tier.motorKW) > 0 && tier.loadInputMode !== 'current_a' && tier.loadInputMode !== 'load_pct')) {
-        const kw = Number(tier.motorKW || (tpl && tpl.defaultMotorKW) || 0);
-        const eff = Number(tier.efficiency || 0.93);
-        const pf = Number(tier.powerFactor || 0.85);
-        const lp = Number(tier.loadPercent != null ? tier.loadPercent : 100);
-        if (activePoles === 1) {
-          iOpExplain = `${kw}kW / (${voltagePh.toFixed(0)}V × ${eff} × ${pf}) × ${lp}% = ${r.iOp.toFixed(1)} A`;
-        } else {
-          iOpExplain = `${kw}kW / (√3 × ${voltageLL}V × ${eff} × ${pf}) × ${lp}% = ${r.iOp.toFixed(1)} A`;
-        }
-      } else if (tier.loadInputMode === 'current_a' && Number(tier.operatingCurrentA) > 0) {
-        iOpExplain = `Entered load = ${r.iOp.toFixed(1)} A`;
       } else {
-        const lp = Number(tier.loadPercent != null ? tier.loadPercent : 75);
-        iOpExplain = `${ratedIn}A × ${lp}% = ${r.iOp.toFixed(1)} A`;
+        const d = r.currentDetail || window.SGPhysics.calcFeederCurrentDetail(tier, voltageLL);
+        let txt;
+        if (d.mode === 'kw') {
+          txt = activePoles === 1
+            ? `${d.kw}kW / (${voltagePh.toFixed(0)}V × ${d.eff} × ${d.pf}) = ${d.iFlcA.toFixed(1)} A`
+            : `${d.kw}kW / (√3 × ${voltageLL}V × ${d.eff} × ${d.pf}) = ${d.iFlcA.toFixed(1)} A`;
+          if (d.kind === 'starter') txt += ` × √(${(d.noLoadPct / 100).toFixed(2)}² + (1−${(d.noLoadPct / 100).toFixed(2)}²)·${d.loadFraction.toFixed(2)}²) [motor at ${(d.loadFraction * 100).toFixed(0)}% load incl. magnetising current]`;
+          else if (d.kind === 'vsd') txt += ` × ${(d.loadFraction * 100).toFixed(0)}% × √(1+${(d.thdiPct / 100).toFixed(2)}²) [harmonics]`;
+          else txt += ` × ${(d.loadFraction * 100).toFixed(0)}%`;
+        } else if (d.mode === 'load_pct') {
+          txt = `${ratedIn}A × ${(d.loadFraction * 100).toFixed(0)}%`;
+        } else {
+          txt = Math.abs(d.loadFraction - 1) > 1e-6 ? `Entered ${d.iBaseA.toFixed(1)} A × ${d.loadFraction.toFixed(2)}` : `Entered load ${d.iBaseA.toFixed(1)} A`;
+        }
+        if (d.futureFactor) txt += ` × ${d.futureFactor.toFixed(2)} future`;
+        txt += ` = ${d.iRunA.toFixed(1)} A`;
+        if (d.hasDutyAdjustment) {
+          txt += `; thermal-equivalent √(${d.runFraction.toFixed(2)}·I²${d.startDutyFrac > 0 ? ` + ${d.startsPerHour} starts/h × ${d.startTimeS}s at ${d.startMultiple}×FLC` : ''}) = ${r.iOp.toFixed(1)} A`;
+        }
+        iOpExplain = txt;
       }
 
       // Compute display loss & exact substituted formula
@@ -1122,13 +1128,13 @@ window.SGReport = (function () {
 
       if (isCons) {
         if (isVsdRow(r)) {
-          const kw = Number(tier.motorKW || (tpl && tpl.defaultMotorKW) || 15);
+          const kw = Number(tier.loadKw || tier.motorKW || (tpl && tpl.defaultKw) || 15);
           unitW = kw * 1000 * 0.06;
           scaleSummary = '6% of kW';
           scaleFormula = `${kw} kW × 1000 × 6% = <strong>${unitW.toFixed(1)} W</strong>`;
           shortCalcNote = `6% of ${kw} kW = ${unitW.toFixed(0)} W`;
         } else if (isStarterRow(r)) {
-          const kw = Number(tier.motorKW || (tpl && tpl.defaultMotorKW) || 15);
+          const kw = Number(tier.loadKw || tier.motorKW || (tpl && tpl.defaultKw) || 15);
           unitW = kw * 1000 * 0.01;
           scaleSummary = '1% of kW';
           scaleFormula = `${kw} kW × 1000 × 1% = <strong>${unitW.toFixed(1)} W</strong>`;
@@ -1214,7 +1220,7 @@ window.SGReport = (function () {
       const map = new Map();
       rows.forEach((r) => {
         const e = enrichRow(r);
-        const key = `${e.tier.templateId || r.description}|${e.phasesStr}|${e.unitW.toFixed(1)}|${e.tier.motorKW || 0}`;
+        const key = `${e.tier.templateId || r.description}|${e.phasesStr}|${e.unitW.toFixed(1)}|${e.tier.loadKw || 0}`;
         if (!map.has(key)) {
           map.set(key, {
             label: `${e.ratedIn}A ${r.description} (${e.phasesStr})`,
