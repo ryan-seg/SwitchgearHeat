@@ -406,6 +406,11 @@ window.SGPhysics = (function () {
         pVarW += variable;
         breakdown.push({
           name: sc.name,
+          ratedCurrentA: scRated,
+          loadRatio: r,
+          lossModel: sc.lossModel,
+          kind: sc.kind,
+          src: sc.src,
           ratedLossW: Number(sc.ratedLossW) || 0,
           fixedLossW: fixed,
           opLossW: fixed + variable,
@@ -420,6 +425,10 @@ window.SGPhysics = (function () {
       }
       breakdown.push({
         name: device.name || device.category,
+        ratedCurrentA: iRated,
+        loadRatio,
+        lossModel: device.lossModel,
+        src: device.src,
         ratedLossW: Number(device.ratedLossW) || 0,
         fixedLossW: pFixedW,
         opLossW: pFixedW + pVarW,

@@ -10,6 +10,7 @@ global.window = global;
 require(path.join(__dirname, '../js/catalog.js'));
 require(path.join(__dirname, '../js/physics.js'));
 require(path.join(__dirname, '../js/state.js'));
+require(path.join(__dirname, '../js/calc-statement.js'));
 const P = window.SGPhysics;
 const S = window.SGState;
 
@@ -134,6 +135,57 @@ test('IEC TR 60890: wall-backed enclosure counts covered rear at 0.5', () => {
   const r = P.evaluateSwitchgear(pr, 'normal');
   const faceArea = (r.totalWidthMm / 1000) * (r.panelHeightMm / 1000);
   near(free - wall, 0.4 * faceArea, 1e-9);
+});
+
+test('Calc statement: every preset/scenario renders, no NaN, section 6 sums to grand total', () => {
+  for (const mk of ['createDefaultProject', 'createDualIncomerProject', 'createLevel2EssentialProject', 'createBlankProject']) {
+    const pr = S[mk]();
+    S.ensureExtras(pr);
+    for (const sc of ['normal', 'n1_transfer', 'normal_future', 'worst_case']) {
+      const e = P.evaluateSwitchgear(pr, sc);
+      const b = window.SGCalcStatement.buildBody(pr, e);
+      assert.ok(!/NaN|undefined|Infinity|\[object/.test(b), `${mk}/${sc} has bad value`);
+      const s6 = b.split('<h2>6.')[1].split('</tbody>')[0];
+      const sum = [...s6.matchAll(/<td class="num">([\d,.-]+)<\/td><td class="num">[\d,.]+ %/g)].reduce((a, m) => a + Number(m[1].replace(/,/g, '')), 0);
+      near(sum, e.totals.grandTotalW, 1);
+      for (const id of Object.keys(window.SGCalcStatement.REFS)) assert.ok(b.includes(`id="ref-${id}"`));
+    }
+  }
+});
+
+
+test('ABB datasheet templates: MCCB, DOL and star-delta values', () => {
+  const C = window.SGCatalog;
+  const T = (id) => C.DEFAULT_DEVICE_TEMPLATES.find((t) => t.id === id);
+  near(T('mccb-630').ratedLossW, 135, 0.01, 'XT5 630 TMA: 3 × 45 W');
+  const dol = T('dol-37kw');
+  const ms = dol.subComponents.find((s) => /MS165-73/.test(s.name));
+  const af = dol.subComponents.find((s) => /AF80/.test(s.name));
+  assert.strictEqual(ms.ratedCurrentA, 73); near(ms.ratedLossW, 28.77, 0.01);
+  assert.strictEqual(af.ratedCurrentA, 80); near(af.ratedLossW, 9, 0.01); near(af.fixedLossW, 2.1, 0.01);
+  assert.strictEqual(ms.src.grade, 'A'); assert.strictEqual(af.src.grade, 'A');
+  const sd = C.DEFAULT_DEVICE_TEMPLATES.filter((t) => /^sd-|star/i.test(t.id) && Array.isArray(t.subComponents));
+  assert.ok(sd.length > 0, 'star-delta templates exist');
+  sd.forEach((t) => {
+    const km = t.subComponents.filter((s) => /KM1|KM3/.test(s.name));
+    assert.strictEqual(km.length, 2, t.id);
+    km.forEach((s) => near(s.ratedCurrentA, Number(/Ie AC-3 (\d+) A/.exec(s.name)[1]) * Math.sqrt(3), 0.01, `${t.id} ${s.name} rated at Ie·√3`));
+    const km2 = t.subComponents.find((s) => /KM2/.test(s.name));
+    assert.strictEqual(Number(km2.ratedLossW) + Number(km2.fixedLossW || 0), 0, 'star contactor open in run');
+  });
+});
+
+test('Calc statement: grade A shown, edited datasheet value downgraded to C', () => {
+  const pr = S.createDefaultProject();
+  S.ensureExtras(pr);
+  const tier = pr.columns.flatMap((c) => c.tiers).find((t) => (t.subComponents || []).some((s) => s.src));
+  assert.ok(tier, 'a tier with datasheet sub-components');
+  let b = window.SGCalcStatement.buildBody(pr, P.evaluateSwitchgear(pr, 'normal'));
+  assert.ok(/>A<\/|grade-A|Grade A/.test(b), 'grade A appears');
+  const sc = tier.subComponents.find((s) => s.src);
+  sc.ratedLossW = Number(sc.ratedLossW) + 5;
+  b = window.SGCalcStatement.buildBody(pr, P.evaluateSwitchgear(pr, 'normal'));
+  assert.ok(b.includes('User-edited value (datasheet'), 'edited value flagged');
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

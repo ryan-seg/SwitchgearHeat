@@ -17,7 +17,230 @@ window.SGCatalog = (function () {
     iec61439_1: 'https://webstore.iec.ch/en/publication/63351',
     powellUk: 'https://www.powellind.com/products/low-voltage-switchgear',
     actemiumUk: 'https://www.actemium.co.uk/',
+    abbTmaxXt: 'https://search.abb.com/library/Download.aspx?DocumentID=1SDC210099D0206&LanguageCode=en&DocumentPartId=&Action=Launch',
+    abbMotorCatalog: 'https://search.abb.com/library/Download.aspx?DocumentID=1SBC100214C0201&LanguageCode=en&DocumentPartId=&Action=Launch',
   };
+
+  // ===========================================================================================
+  // MANUFACTURER DATASHEET VALUES (ABB) — transcribed from the published tables, December 2026.
+  // Every value below is copied from the cited page; nothing is interpolated. Losses are per pole
+  // at the stated current; device loss = W/pole × 3 and scales with (I/I_rated)² (IEC TR 60890).
+  // ===========================================================================================
+  const ABB_DOCS = {
+    xt: {
+      ref: 'M7',
+      doc: 'ABB SACE Tmax XT — Technical characteristics, IEC (1SDC210099D0206, 2024)',
+      url: SOURCE_URLS.abbTmaxXt,
+    },
+    mpc: {
+      ref: 'M8',
+      doc: 'ABB Motor Protection and Control — Main Catalog 2025-2026 (1SBC100214C0201)',
+      url: SOURCE_URLS.abbMotorCatalog,
+    },
+  };
+
+  // Tmax XT power loss per pole at In [W/pole], fixed (F) and plug-in/withdrawable (P/W).
+  // Source: 1SDC210099D0206 p. 1/8 (XT1–XT6) and p. 1/9 (XT7). Annex G of IEC 60947-2, free air.
+  const ABB_XT_TM = {
+    // Thermomagnetic or magnetic-only trip units (TMD / TMA / TMG / MF / MA)
+    XT1: { 16: [1.5, 1.6], 20: [1.8, 2.0], 25: [2.0, 2.8], 32: [2.1, 3.2], 40: [2.6, 4.6], 50: [3.7, 5.0], 63: [4.3, 6.0], 80: [4.8, 7.2], 100: [7.0, 10.0], 125: [10.7, 14.7], 160: [15.0, null] },
+    XT2: { 16: [1.3, 1.5], 20: [1.6, 1.9], 25: [2.0, 2.5], 32: [2.6, 3.0], 40: [3.7, 4.4], 50: [4.1, 4.7], 63: [4.8, 5.7], 80: [5.8, 6.8], 100: [8.1, 9.5], 125: [11.4, 14.0], 160: [16.1, 19.0] },
+    XT4: { 63: [5.3, 5.7], 80: [5.5, 6.1], 100: [6.2, 7.2], 125: [7.4, 9.0], 160: [8.9, 10.8], 200: [11.9, 14.9], 250: [16.4, 21.1] },
+    XT5: { 320: [16.9, 23], 400: [24.1, 33.6], 500: [33.5, 45.8], 630: [47.8, 67.3] },
+    XT6: { 630: [34.4, 42.5], 800: [54.2, 67.7] },
+  };
+  const ABB_XT_EKIP = {
+    // Electronic trip units (Ekip Dip / Ekip Touch)
+    XT2: { 10: [0.1, 0.1], 25: [0.8, 0.9], 63: [1.7, 2.1], 100: [4.2, 5.2], 160: [10.8, 13.4] },
+    XT4: { 40: [0.6, 0.7], 63: [1.4, 1.8], 100: [3.5, 4.5], 160: [8.9, 11.5], 250: [16.4, 22.7] },
+    XT5: { 250: [8, 11.7], 320: [11.6, 17.7], 400: [19, 27.6], 500: [28.3, 40.6], 630: [45, 64.5] },
+    XT6: { 630: [33.2, 41.5], 800: [53.4, 66.7], 1000: [83.5, null] },
+    XT7: { 800: [24, 35], 1000: [37, 55], 1250: [57, 86], 1600: [94, 141] },
+  };
+
+  /** One Tmax XT breaker as a 3-pole I²R sub-component carrying grade-A source data. */
+  function abbXt(frame, inA, trip, label) {
+    const tbl = trip === 'ekip' ? ABB_XT_EKIP : ABB_XT_TM;
+    const row = tbl[frame] && tbl[frame][inA];
+    if (!row) throw new Error(`No Tmax XT data for ${frame} ${inA} A ${trip}`);
+    const tripName = trip === 'ekip' ? 'Ekip Dip' : trip === 'ma' ? 'TM/MA' : 'TMD/TMA';
+    const out = {
+      name: `${label || 'MCCB'} — ABB Tmax ${frame} ${tripName} In ${inA} A (fixed)`,
+      ratedCurrentA: inA,
+      ratedLossW: Math.round(row[0] * 3 * 100) / 100,
+      fixedLossW: 0,
+      kind: 'mccb',
+      src: {
+        grade: 'A',
+        ref: ABB_DOCS.xt.ref,
+        doc: ABB_DOCS.xt.doc,
+        url: ABB_DOCS.xt.url,
+        page: frame === 'XT7' ? '1/9' : '1/8',
+        part: `Tmax ${frame} ${tripName} In=${inA} A, 3P, F`,
+        basis: `${row[0]} W/pole × 3 poles at In ${inA} A (fixed version${row[1] != null ? `; plug-in/withdrawable ${row[1]} W/pole` : ''})`,
+      },
+    };
+    out.src.lossW = out.ratedLossW;
+    out.src.fixW = out.fixedLossW;
+    out.src.ratedA = out.ratedCurrentA;
+    return out;
+  }
+
+  // AF contactors: Ie AC-3 at 380-400 V [A], power dissipation per pole at Ie AC-3 [W],
+  // coil max. holding power for coil code 13 (100...250 V AC) [W].
+  // Source: 1SBC100214C0201 — main-pole data p. 3/94 (AF09–AF38), 3/95 (AF40–AF96), 3/96 (AF116–AF370);
+  // magnet-system data p. 3/108, 3/112, 3/114.
+  const ABB_AF = {
+    AF09: { ie: 9, w: 0.1, coil: 2, page: '3/94, 3/108' },
+    AF12: { ie: 12, w: 0.2, coil: 2, page: '3/94, 3/108' },
+    AF16: { ie: 18, w: 0.35, coil: 2, page: '3/94, 3/108' },
+    AF26: { ie: 26, w: 0.6, coil: 2, page: '3/94, 3/108' },
+    AF30: { ie: 32, w: 0.9, coil: 2, page: '3/94, 3/108' },
+    AF38: { ie: 38, w: 1.3, coil: 2, page: '3/94, 3/108' },
+    AF40: { ie: 40, w: 1, coil: 2, page: '3/95, 3/112' },
+    AF52: { ie: 53, w: 1.7, coil: 2, page: '3/95, 3/112' },
+    AF65: { ie: 65, w: 2.7, coil: 2, page: '3/95, 3/112' },
+    AF80: { ie: 80, w: 3, coil: 2.1, page: '3/95, 3/112' },
+    AF96: { ie: 105, w: 4.5, coil: 2.1, page: '3/95, 3/112' },
+    AF116: { ie: 116, w: 2, coil: 2.8, page: '3/96, 3/114' },
+    AF140: { ie: 140, w: 3, coil: 2.8, page: '3/96, 3/114' },
+    AF146: { ie: 146, w: 3, coil: 2.8, page: '3/96, 3/114' },
+    AF190: { ie: 190, w: 4, coil: 2.5, page: '3/96, 3/114' },
+    AF205: { ie: 205, w: 5, coil: 2.5, page: '3/96, 3/114' },
+    AF265: { ie: 265, w: 9, coil: 4.3, page: '3/96, 3/114' },
+    AF305: { ie: 305, w: 12, coil: 4.3, page: '3/96, 3/114' },
+    AF370: { ie: 370, w: 17, coil: 4.3, page: '3/96, 3/114' },
+  };
+
+  /**
+   * AF contactor as a sub-component. currentShare = fraction of the starter's line current carried by
+   * the contactor poles (1 for DOL/line, 1/√3 for the line and delta contactors of a star-delta in run).
+   * Modelled with ratedCurrentA = Ie / currentShare so that P = 3·W·(I_line·share/Ie)².
+   */
+  function abbAf(type, label, currentShare, selectionNote) {
+    const d = ABB_AF[type];
+    if (!d) throw new Error(`No AF data for ${type}`);
+    const share = currentShare || 1;
+    const out = {
+      name: `${label} — ABB ${type}-30 (Ie AC-3 ${d.ie} A, coil 100-250 V AC)`,
+      ratedCurrentA: Math.round((d.ie / share) * 100) / 100,
+      ratedLossW: Math.round(d.w * 3 * 100) / 100,
+      fixedLossW: d.coil,
+      kind: 'contactor',
+      src: {
+        grade: 'A',
+        ref: ABB_DOCS.mpc.ref,
+        doc: ABB_DOCS.mpc.doc,
+        url: ABB_DOCS.mpc.url,
+        page: d.page,
+        part: `${type}-30-..-13`,
+        basis:
+          `${d.w} W/pole × 3 at Ie AC-3 ${d.ie} A (400 V) + coil holding ${d.coil} W` +
+          (share !== 1 ? `; carries I/√3 in run, so modelled at line-equivalent ${Math.round((d.ie / share) * 10) / 10} A` : '') +
+          (selectionNote ? `; ${selectionNote}` : ''),
+      },
+    };
+    out.src.lossW = out.ratedLossW;
+    out.src.fixW = out.fixedLossW;
+    out.src.ratedA = out.ratedCurrentA;
+    return out;
+  }
+
+  // MS132 / MS165 manual motor starters: setting range [A], power loss per pole at the upper setting [W].
+  // Source: 1SBC100214C0201 p. 2/29 "Resistance and power loss per pole".
+  const ABB_MS = {
+    'MS132-2.5': { lo: 1.6, hi: 2.5, w: 1.8 },
+    'MS132-4.0': { lo: 2.5, hi: 4.0, w: 1.8 },
+    'MS132-6.3': { lo: 4.0, hi: 6.3, w: 1.8 },
+    'MS132-10': { lo: 6.3, hi: 10, w: 2.0 },
+    'MS132-12': { lo: 8, hi: 12, w: 2.3 },
+    'MS132-16': { lo: 10, hi: 16, w: 2.8 },
+    'MS132-25': { lo: 20, hi: 25, w: 2.8 },
+    'MS132-32': { lo: 25, hi: 32, w: 3.1 },
+    'MS165-42': { lo: 30, hi: 42, w: 5.47 },
+    'MS165-54': { lo: 40, hi: 54, w: 6.99 },
+    'MS165-65': { lo: 52, hi: 65, w: 8.03 },
+    'MS165-73': { lo: 62, hi: 73, w: 9.59 },
+    'MS165-80': { lo: 70, hi: 80, w: 10.88 },
+  };
+
+  function abbMs(type) {
+    const d = ABB_MS[type];
+    if (!d) throw new Error(`No MS data for ${type}`);
+    const out = {
+      name: `Manual motor starter (incl. thermal overload) — ABB ${type} (${d.lo}–${d.hi} A)`,
+      ratedCurrentA: d.hi,
+      ratedLossW: Math.round(d.w * 3 * 100) / 100,
+      fixedLossW: 0,
+      kind: 'mpcb',
+      src: {
+        grade: 'A',
+        ref: ABB_DOCS.mpc.ref,
+        doc: ABB_DOCS.mpc.doc,
+        url: ABB_DOCS.mpc.url,
+        page: '2/29',
+        part: type,
+        basis: `${d.w} W/pole × 3 at upper setting ${d.hi} A (P = I²R per pole; includes the thermal overload element)`,
+      },
+    };
+    out.src.lossW = out.ratedLossW;
+    out.src.fixW = out.fixedLossW;
+    out.src.ratedA = out.ratedCurrentA;
+    return out;
+  }
+
+  // DOL selection: ABB "DOL starters protected by MS manual motor starters, coordination type 2,
+  // AC-3, 16 kA or 50 kA, 400 V" (1SBC100214C0201 p. 13/9); 55 kW from "DOL starters protected by
+  // MCCB (magnetic only) and overload relays" (p. 13/28).
+  const ABB_DOL_TYPE2 = {
+    0.75: { flc: 1.9, ms: 'MS132-2.5', af: 'AF09' },
+    1.5: { flc: 3.6, ms: 'MS132-4.0', af: 'AF26' },
+    2.2: { flc: 4.9, ms: 'MS132-6.3', af: 'AF26' },
+    4: { flc: 8.5, ms: 'MS132-10', af: 'AF26' },
+    5.5: { flc: 11.5, ms: 'MS132-12', af: 'AF26' },
+    7.5: { flc: 15.5, ms: 'MS132-16', af: 'AF30' },
+    11: { flc: 22, ms: 'MS132-25', af: 'AF30' },
+    15: { flc: 29, ms: 'MS132-32', af: 'AF30' },
+    18.5: { flc: 35, ms: 'MS165-42', af: 'AF40' },
+    22: { flc: 41, ms: 'MS165-54', af: 'AF52' },
+    30: { flc: 55, ms: 'MS165-65', af: 'AF65' },
+    37: { flc: 66, ms: 'MS165-73', af: 'AF80' },
+    45: { flc: 80, ms: 'MS165-80', af: 'AF96' },
+    55: { flc: 97, mccb: ['XT2', 160, 'ma'], af: 'AF116', olr: 'TF140DU' },
+  };
+
+  // Star-delta selection: ABB "Star-delta starters protected by thermal overload relays"
+  // (1SBC100214C0201 p. 13/66–13/67): line KM1 / delta KM3 / star KM2 contactors and overload relay.
+  const ABB_SD = {
+    11: { flc: 22, line: 'AF12', star: 'AF09', olr: 'TF42-13' },
+    15: { flc: 29, line: 'AF16', star: 'AF09', olr: 'TF42-20' },
+    18.5: { flc: 35, line: 'AF26', star: 'AF26', olr: 'TF42-24' },
+    22: { flc: 41, line: 'AF26', star: 'AF26', olr: 'TF42-24' },
+    30: { flc: 55, ratingA: 66, line: 'AF40', star: 'AF40', olr: 'TF65-40', notListed: true },
+    37: { flc: 66, line: 'AF40', star: 'AF40', olr: 'TF65-40' },
+    45: { flc: 80, line: 'AF52', star: 'AF40', olr: 'TF65-47' },
+    55: { flc: 97, line: 'AF65', star: 'AF40', olr: 'TF65-60' },
+    75: { flc: 132, line: 'AF80', star: 'AF52', olr: 'TF96-78' },
+    90: { flc: 160, line: 'AF96', star: 'AF65', olr: 'TF96-96' },
+    110: { flc: 195, line: 'AF116', star: 'AF116', olr: 'TF140DU-135' },
+    132: { flc: 230, line: 'AF140', star: 'AF116', olr: 'TF140DU-135' },
+    160: { flc: 280, line: 'AF190', star: 'AF140', olr: 'TA200DU-175' },
+  };
+
+  /** Tmax XT thermomagnetic / magnetic-only frame for a given isolator rating (smallest listed In ≥ A). */
+  function xtForRating(amps, trip) {
+    // Feeder MCCBs (TMD/TMA): XT1 up to 160 A. Motor isolators ('ma'): XT2 / XT4 (MA available), then XT5.
+    const order = trip === 'ekip' ? ['XT2', 'XT4', 'XT5', 'XT6', 'XT7'] : trip === 'ma' ? ['XT2', 'XT4', 'XT5', 'XT6'] : ['XT1', 'XT4', 'XT5', 'XT6'];
+    const tbl = trip === 'ekip' ? ABB_XT_EKIP : ABB_XT_TM;
+    let best = null;
+    order.forEach((fr) => {
+      Object.keys(tbl[fr] || {}).forEach((k) => {
+        const inA = Number(k);
+        if (inA >= amps && (!best || inA < best.inA)) best = { frame: fr, inA };
+      });
+    });
+    return best;
+  }
 
   /**
    * Typical UK Form 4 Type 7 LV Switchboard Compartment Heights (BS EN 61439-2 / BEAMA)
@@ -255,25 +478,30 @@ window.SGCatalog = (function () {
   }
 
   function makeMccb(id, amps, modelSeries, pn, pfix, h, notes) {
+    // ABB Tmax XT datasheet values (grade A). Generic pn/pfix are retained only as a fallback.
+    const trip = /Electronic/i.test(modelSeries) ? 'ekip' : 'tm';
+    const pick = xtForRating(amps, trip);
+    const xt = pick && pick.inA === amps ? abbXt(pick.frame, pick.inA, trip, 'MCCB') : null;
     const frameLabel = amps <= 125 ? '125A Frame (3P)' : `${amps}A Frame (3P)`;
     return {
       id,
       category: 'MCCB',
-      manufacturer: 'Generic IEC',
-      modelSeries,
+      manufacturer: xt ? 'ABB' : 'Generic IEC',
+      modelSeries: xt ? `Tmax ${pick.frame} ${trip === 'ekip' ? 'Ekip Dip' : 'TMD/TMA'}` : modelSeries,
       frameSize: frameLabel,
       phases: '3P',
       sizeValue: amps,
       sizeLabel: `${amps} A`,
-      name: `MCCB ${amps}A (${modelSeries})`,
+      name: xt ? `MCCB ${amps}A (ABB Tmax ${pick.frame}, ${trip === 'ekip' ? 'Ekip' : 'TM'})` : `MCCB ${amps}A (${modelSeries})`,
       role: 'feeder',
       ratedCurrentA: amps,
-      ratedLossW: pn,
-      fixedLossW: pfix,
+      ratedLossW: xt ? xt.ratedLossW : pn,
+      fixedLossW: xt ? 0 : pfix,
       defaultHeightMm: h,
-      notes,
-      sourceRef: 'IEC 60947-2 / IEC TR 60890 Typical 3-Pole MCCB Losses',
-      sourceUrl: SOURCE_URLS.iec60947_2,
+      notes: xt ? `${xt.src.basis}. Fixed version; plug-in/withdrawable losses are higher (see datasheet).` : notes,
+      sourceRef: xt ? `${xt.src.doc}, p. ${xt.src.page}` : 'IEC 60947-2 / IEC TR 60890 Typical 3-Pole MCCB Losses',
+      sourceUrl: xt ? xt.src.url : SOURCE_URLS.iec60947_2,
+      src: xt ? xt.src : undefined,
     };
   }
 
@@ -401,64 +629,161 @@ window.SGCatalog = (function () {
   }
 
   function makeDol(id, kw, frameA, mpcbW, contW, coilW, olW, auxW, h) {
-    const totalVar = Math.round((mpcbW + contW + olW) * 10) / 10;
-    const totalFix = Math.round((coilW + auxW) * 10) / 10;
-    return {
-      id,
-      category: 'DOL Starter',
-      manufacturer: 'Generic IEC',
-      modelSeries: 'IEC 60947-4-1 AC-3 DOL',
-      frameSize: '3P DOL (400V)',
-      phases: '3P',
-      sizeValue: kw,
-      sizeLabel: `${kw} kW (${frameA}A)`,
-      name: `DOL Starter ${kw} kW (${frameA}A frame)`,
-      role: 'feeder',
+    const abb = ABB_DOL_TYPE2[kw];
+    const aux = {
+      name: 'Control circuit / pilot lamps / auxiliaries (allowance)',
       ratedCurrentA: frameA,
-      ratedLossW: totalVar,
-      fixedLossW: totalFix,
-      defaultKw: kw,
-      defaultHeightMm: h,
-      notes: `Direct-On-Line ${kw} kW motor starter: MPCB/MCCB + AC-3 Contactor + Overload + Control Aux`,
-      sourceRef: 'IEC 60947-4-1 / IEC TR 60890 Motor Starter Assembly Dissipation',
-      sourceUrl: SOURCE_URLS.iec60947_4_1,
-      subComponents: [
+      ratedLossW: 0,
+      fixedLossW: auxW,
+      kind: 'aux',
+      src: { grade: 'C', ref: 'S1', basis: 'Allowance for control transformer share, relays and indication' },
+    };
+    let subs;
+    let ratedA = frameA;
+    let series = 'IEC 60947-4-1 AC-3 DOL';
+    let manufacturer = 'Generic IEC';
+    let sourceRef = 'IEC 60947-4-1 / IEC TR 60890 Motor Starter Assembly Dissipation';
+    let sourceUrl = SOURCE_URLS.iec60947_4_1;
+    let notes = `Direct-On-Line ${kw} kW motor starter: MPCB/MCCB + AC-3 Contactor + Overload + Control Aux`;
+    if (abb && abb.ms) {
+      const ms = abbMs(abb.ms);
+      const af = abbAf(abb.af, 'Line contactor KM1', 1, `ABB type 2 coordination table for ${kw} kW (p. 13/9)`);
+      subs = [ms, af, aux];
+      ratedA = Math.min(ABB_MS[abb.ms].hi, ABB_AF[abb.af].ie);
+      series = `${abb.ms} + ${abb.af} (type 2)`;
+      manufacturer = 'ABB';
+      sourceRef = `${ABB_DOCS.mpc.doc}, p. 13/9 (DOL, coordination type 2, 400 V)`;
+      sourceUrl = ABB_DOCS.mpc.url;
+      notes = `ABB DOL ${kw} kW (motor ${abb.flc} A at 400 V): ${abb.ms} manual motor starter (short-circuit + thermal overload) + ${abb.af} contactor, coordination type 2. No separate overload relay.`;
+    } else if (abb && abb.mccb) {
+      const [fr, inA, trip] = abb.mccb;
+      const mccb = abbXt(fr, inA, trip, 'Motor MCCB');
+      const af = abbAf(abb.af, 'Line contactor KM1', 1, `ABB DOL table for ${kw} kW (p. 13/28)`);
+      const olr = {
+        name: `Thermal overload relay ABB ${abb.olr} (typical loss)`,
+        ratedCurrentA: frameA,
+        ratedLossW: olW,
+        fixedLossW: 0,
+        kind: 'olr',
+        src: { grade: 'B', ref: 'S8', basis: 'ABB does not publish overload-relay loss in the main catalog; typical bimetal relay value' },
+      };
+      subs = [mccb, af, olr, aux];
+      ratedA = Math.min(inA, ABB_AF[abb.af].ie);
+      series = `Tmax ${fr} ${inA} MA + ${abb.af} + ${abb.olr}`;
+      manufacturer = 'ABB';
+      sourceRef = `${ABB_DOCS.mpc.doc}, p. 13/28 (DOL with MCCB magnetic only + overload relay)`;
+      sourceUrl = ABB_DOCS.mpc.url;
+      notes = `ABB DOL ${kw} kW (motor ${abb.flc} A at 400 V): Tmax ${fr} ${inA} A MA + ${abb.af} + ${abb.olr} overload relay.`;
+    } else {
+      subs = [
         { name: `MPCB / MCCB Isolator (${frameA}A)`, ratedCurrentA: frameA, ratedLossW: mpcbW, fixedLossW: 0 },
         { name: `Main AC-3 Contactor (${frameA}A Poles + Coil)`, ratedCurrentA: frameA, ratedLossW: contW, fixedLossW: coilW },
         { name: 'Thermal / Electronic Overload Relay', ratedCurrentA: frameA, ratedLossW: olW, fixedLossW: 0 },
         { name: 'Control Circuit / Pilot Lamps / Aux', ratedCurrentA: frameA, ratedLossW: 0, fixedLossW: auxW },
-      ],
+      ];
+    }
+    const sum = (k) => Math.round(subs.reduce((a, x) => a + (Number(x[k]) || 0), 0) * 10) / 10;
+    return {
+      id,
+      category: 'DOL Starter',
+      manufacturer,
+      modelSeries: series,
+      frameSize: '3P DOL (400V)',
+      phases: '3P',
+      sizeValue: kw,
+      sizeLabel: `${kw} kW (${ratedA}A)`,
+      name: `DOL Starter ${kw} kW (${manufacturer === 'ABB' ? 'ABB ' + series : frameA + 'A frame'})`,
+      role: 'feeder',
+      ratedCurrentA: ratedA,
+      ratedLossW: sum('ratedLossW'),
+      fixedLossW: sum('fixedLossW'),
+      defaultKw: kw,
+      defaultHeightMm: h,
+      notes,
+      sourceRef,
+      sourceUrl,
+      subComponents: subs,
     };
   }
 
   function makeStarDelta(id, kw, frameA, mccbW, contW, coilsW, olW, auxW, h) {
-    const totalVar = Math.round((mccbW + contW + olW) * 10) / 10;
-    const totalFix = Math.round((coilsW + auxW) * 10) / 10;
-    return {
-      id,
-      category: 'Star-Delta Starter',
-      manufacturer: 'Generic IEC',
-      modelSeries: 'IEC 60947-4-1 Star-Delta',
-      frameSize: `${frameA}A Frame (3P)`,
-      phases: '3P',
-      sizeValue: kw,
-      sizeLabel: `${kw} kW (${frameA}A)`,
-      name: `Star-Delta Starter ${kw} kW (${frameA}A frame)`,
-      role: 'feeder',
+    const abb = ABB_SD[kw];
+    const aux = {
+      name: 'Control circuit & star-delta timer (allowance)',
       ratedCurrentA: frameA,
-      ratedLossW: totalVar,
-      fixedLossW: totalFix,
-      defaultKw: kw,
-      defaultHeightMm: h,
-      notes: `Star-Delta ${kw} kW: MCCB + Main & Delta Contactors in steady run (58% current each) + Overload + Timer`,
-      sourceRef: 'IEC 60947-4-1 / IEC TR 60890 Star-Delta Run-Mode Losses',
-      sourceUrl: SOURCE_URLS.iec60947_4_1,
-      subComponents: [
+      ratedLossW: 0,
+      fixedLossW: auxW,
+      kind: 'aux',
+      src: { grade: 'C', ref: 'S1', basis: 'Allowance for timer (e.g. CT-ERS.21S), relays and indication' },
+    };
+    let subs;
+    let ratedA = frameA;
+    let series = 'IEC 60947-4-1 Star-Delta';
+    let manufacturer = 'Generic IEC';
+    let sourceRef = 'IEC 60947-4-1 / IEC TR 60890 Star-Delta Run-Mode Losses';
+    let sourceUrl = SOURCE_URLS.iec60947_4_1;
+    let notes = `Star-Delta ${kw} kW: MCCB + Main & Delta Contactors in steady run (58% current each) + Overload + Timer`;
+    if (abb) {
+      const pick = xtForRating(frameA, 'ma');
+      const mccb = abbXt(pick.frame, pick.inA, 'ma', 'Isolator / short-circuit MCCB');
+      const sel = abb.notListed
+        ? `${kw} kW is not listed by ABB; next listed selection (37 kW) used`
+        : `ABB star-delta table for ${kw} kW (p. 13/66)`;
+      const km1 = abbAf(abb.line, 'Line contactor KM1 (carries I/√3 in run)', 1 / Math.sqrt(3), sel);
+      const km3 = abbAf(abb.line, 'Delta contactor KM3 (carries I/√3 in run)', 1 / Math.sqrt(3), sel);
+      const km2 = {
+        name: `Star contactor KM2 — ABB ${abb.star}-30 (open and de-energised in run)`,
+        ratedCurrentA: frameA,
+        ratedLossW: 0,
+        fixedLossW: 0,
+        kind: 'contactor',
+        src: { grade: 'A', ref: ABB_DOCS.mpc.ref, doc: ABB_DOCS.mpc.doc, url: ABB_DOCS.mpc.url, page: '13/66', part: `${abb.star}-30`, basis: 'No current and coil off after changeover: 0 W' },
+      };
+      const olr = {
+        name: `Thermal overload relay ABB ${abb.olr} in motor phase leg (typical loss)`,
+        ratedCurrentA: frameA,
+        ratedLossW: olW,
+        fixedLossW: 0,
+        kind: 'olr',
+        src: { grade: 'B', ref: 'S8', basis: 'ABB does not publish overload-relay loss in the main catalog; typical bimetal relay value' },
+      };
+      subs = [mccb, km1, km3, km2, olr, aux];
+      // Starter rating = the motor current ABB lists the combination for (p. 13/66)
+      ratedA = abb.ratingA || abb.flc;
+      series = `${abb.line}/${abb.line}/${abb.star} + ${abb.olr}`;
+      manufacturer = 'ABB';
+      sourceRef = `${ABB_DOCS.mpc.doc}, p. 13/66-13/67 (star-delta) + ${ABB_DOCS.xt.doc}`;
+      sourceUrl = ABB_DOCS.mpc.url;
+      notes = `ABB star-delta ${kw} kW (motor ${abb.flc} A at 400 V): KM1/KM3 ${abb.line}, KM2 ${abb.star}, ${abb.olr}; Tmax ${pick.frame} ${pick.inA} A isolator.${abb.notListed ? ' 30 kW not listed by ABB: 37 kW contactor selection used.' : ''}`;
+    } else {
+      subs = [
         { name: `MCCB Isolator (${frameA}A)`, ratedCurrentA: frameA, ratedLossW: mccbW, fixedLossW: 0 },
         { name: 'Main + Delta Contactors (Run Mode, 2 Coils)', ratedCurrentA: frameA, ratedLossW: contW, fixedLossW: coilsW },
         { name: 'Overload Relay (Phase-Leg)', ratedCurrentA: frameA, ratedLossW: olW, fixedLossW: 0 },
         { name: 'Control Circuit & Star-Delta Timer', ratedCurrentA: frameA, ratedLossW: 0, fixedLossW: auxW },
-      ],
+      ];
+    }
+    const sum = (k) => Math.round(subs.reduce((a, x) => a + (Number(x[k]) || 0), 0) * 10) / 10;
+    return {
+      id,
+      category: 'Star-Delta Starter',
+      manufacturer,
+      modelSeries: series,
+      frameSize: `${frameA}A Frame (3P)`,
+      phases: '3P',
+      sizeValue: kw,
+      sizeLabel: `${kw} kW (${ratedA}A)`,
+      name: `Star-Delta Starter ${kw} kW (${manufacturer === 'ABB' ? 'ABB ' + series : frameA + 'A frame'})`,
+      role: 'feeder',
+      ratedCurrentA: ratedA,
+      ratedLossW: sum('ratedLossW'),
+      fixedLossW: sum('fixedLossW'),
+      defaultKw: kw,
+      defaultHeightMm: h,
+      notes,
+      sourceRef,
+      sourceUrl,
+      subComponents: subs,
     };
   }
 
@@ -466,7 +791,7 @@ window.SGCatalog = (function () {
     const modelSeries = nonBypassed ? 'IEC 60947-4-2 Non-Bypassed SCR' : 'IEC 60947-4-2 Bypassed Run';
     const suffix = nonBypassed ? 'Non-Bypassed SCR' : 'Bypassed Run';
     const totalVar = Math.round((mccbW + bypassW) * 10) / 10;
-    return {
+    const tpl = {
       id,
       category: 'Soft Starter',
       manufacturer: 'Generic IEC',
@@ -488,7 +813,10 @@ window.SGCatalog = (function () {
       sourceRef: 'IEC 60947-4-2 Semiconductor Motor Controller Thermal Data',
       sourceUrl: SOURCE_URLS.iec60947_4_1,
       subComponents: [
-        { name: `MCCB Isolator (${frameA}A)`, ratedCurrentA: frameA, ratedLossW: mccbW, fixedLossW: 0 },
+        (() => {
+          const pick = xtForRating(frameA, 'ma');
+          return pick ? abbXt(pick.frame, pick.inA, 'ma', 'Isolator MCCB') : { name: `MCCB Isolator (${frameA}A)`, ratedCurrentA: frameA, ratedLossW: mccbW, fixedLossW: 0 };
+        })(),
         {
           name: nonBypassed ? 'Continuous SCR Thyristor Power Stage' : 'Soft Starter Internal Bypass Poles',
           ratedCurrentA: frameA,
@@ -499,6 +827,10 @@ window.SGCatalog = (function () {
         { name: 'Soft Starter Control Electronics & Cooling Fan', ratedCurrentA: frameA, ratedLossW: 0, fixedLossW: elecW },
       ],
     };
+    // Template summary = sum of sub-components (the isolator now uses ABB Tmax XT data)
+    tpl.ratedLossW = Math.round(tpl.subComponents.filter((x) => !x.lossModel || x.lossModel !== 'vsd_efficiency').reduce((a, x) => a + (Number(x.ratedLossW) || 0), 0) * 10) / 10 +
+      (nonBypassed ? bypassW : 0);
+    return tpl;
   }
 
   function makeVsd(id, kw, frameA, pctLoss, mccbW, fanW, h) {
@@ -967,5 +1299,12 @@ window.SGCatalog = (function () {
     DEFAULT_DEVICE_TEMPLATES,
     sortDeviceLibrary,
     cloneTemplate,
+    ABB_DOCS,
+    ABB_XT_TM,
+    ABB_XT_EKIP,
+    ABB_AF,
+    ABB_MS,
+    ABB_DOL_TYPE2,
+    ABB_SD,
   };
 })();

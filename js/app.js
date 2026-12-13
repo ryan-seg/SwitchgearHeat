@@ -101,6 +101,9 @@
       }
       if (tpl.sourceRef) tier.sourceRef = tpl.sourceRef;
       if (tpl.sourceUrl) tier.sourceUrl = tpl.sourceUrl;
+      tier.src = tpl.src ? JSON.parse(JSON.stringify(tpl.src)) : null;
+      if (tpl.manufacturer) tier.manufacturer = tpl.manufacturer;
+      if (tpl.modelSeries) tier.modelSeries = tpl.modelSeries;
       updatedCount += 1;
     };
 
@@ -143,6 +146,9 @@
         }
         if (tpl.sourceRef) tier.sourceRef = tpl.sourceRef;
         if (tpl.sourceUrl) tier.sourceUrl = tpl.sourceUrl;
+        tier.src = tpl.src ? JSON.parse(JSON.stringify(tpl.src)) : null;
+        if (tpl.manufacturer) tier.manufacturer = tpl.manufacturer;
+        if (tpl.modelSeries) tier.modelSeries = tpl.modelSeries;
         updatedCount += 1;
       });
     });
@@ -1206,6 +1212,7 @@
               tr.lossModel = tpl.lossModel || 'quadratic';
               tr.heightMm = Number(tpl.defaultHeightMm) || tr.heightMm;
               if (tpl.subComponents) tr.subComponents = JSON.parse(JSON.stringify(tpl.subComponents));
+              tr.src = tpl.src ? JSON.parse(JSON.stringify(tpl.src)) : null;
             }
           }
           if (hVal !== '') tr.heightMm = Math.max(100, Number(hVal) || tr.heightMm);
@@ -4588,6 +4595,37 @@
         } catch (err) {
           console.error('Simplified Audit export failed:', err);
           alert('Simplified Audit Excel export failed: ' + err.message);
+        }
+      });
+    }
+
+    const csEval = () => {
+      const allScenarios = window.SGPhysics.evaluateAllScenarios(project);
+      const activeSc = allScenarios.find((s) => s.id === project.activeScenario) || allScenarios[0];
+      return activeSc.result;
+    };
+    const btnCs = document.getElementById('btn-calc-statement');
+    if (btnCs) {
+      btnCs.addEventListener('click', () => {
+        try {
+          window.SGCalcStatement.openPrintable(project, csEval());
+        } catch (err) {
+          console.error(err);
+          alert('Calculation statement failed: ' + err.message);
+        }
+      });
+    }
+    const btnCsDoc = document.getElementById('btn-calc-statement-doc');
+    if (btnCsDoc) {
+      btnCsDoc.addEventListener('click', async () => {
+        try {
+          await window.SGCalcStatement.exportWord(project, csEval());
+          const orig = btnCsDoc.textContent;
+          btnCsDoc.textContent = '✓ Downloaded';
+          setTimeout(() => (btnCsDoc.textContent = orig), 2000);
+        } catch (err) {
+          console.error(err);
+          alert('Calculation statement export failed: ' + err.message);
         }
       });
     }
