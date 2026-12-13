@@ -35,6 +35,20 @@ Because this application is 100% static HTML/CSS/JavaScript with zero external C
 
 ---
 
+## Heat Loss Calculation Statement
+
+The **🧾 Calc Statement** buttons produce one referenced calculation document (print/PDF or Word `.doc`) in this order:
+
+1. Simplified front elevation: every compartment reference, tier heights, column widths, overall width / height / depth.
+2. Busbar resistance per metre: ρ₂₀ → R<sub>DC</sub> → temperature correction → AC factor → R<sub>AC</sub> for the HBB and each vertical busbar size.
+3. Main horizontal busbar segments: current (Kirchhoff), resistance, W/m, conductor and joint heat.
+4. Vertical busbar sections for every column.
+5. Every reference: operating current derivation, each component's P<sub>n</sub>, scaling and heat, source and manufacturer link.
+6. Total switchgear heat, split by busbars / devices / auxiliaries.
+7. Room cooling: required airflow, ACH, stack-effect capacity, louvre area, and the natural / mechanical / active cooling verdict with sizing.
+8. References (BS EN / IEC / CIBSE and manufacturer documents) and evidence grades:
+   **A** manufacturer datasheet for the named product, **B** typical value for the product class (replace with the selected product's declared loss), **C** engineering allowance.
+
 ## Tests
 - `node tests/physics.test.js` — regression tests for the physics engine, load-input modes and every built-in preset.
 - `python verify_physics.py` — independent Python cross-check of the busbar and IEC TR 60890 formulas.

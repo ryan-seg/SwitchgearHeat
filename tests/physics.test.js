@@ -10,6 +10,7 @@ global.window = global;
 require(path.join(__dirname, '../js/catalog.js'));
 require(path.join(__dirname, '../js/physics.js'));
 require(path.join(__dirname, '../js/state.js'));
+require(path.join(__dirname, '../js/calc-statement.js'));
 const P = window.SGPhysics;
 const S = window.SGState;
 
@@ -134,6 +135,22 @@ test('IEC TR 60890: wall-backed enclosure counts covered rear at 0.5', () => {
   const r = P.evaluateSwitchgear(pr, 'normal');
   const faceArea = (r.totalWidthMm / 1000) * (r.panelHeightMm / 1000);
   near(free - wall, 0.4 * faceArea, 1e-9);
+});
+
+test('Calc statement: every preset/scenario renders, no NaN, section 6 sums to grand total', () => {
+  for (const mk of ['createDefaultProject', 'createDualIncomerProject', 'createLevel2EssentialProject', 'createBlankProject']) {
+    const pr = S[mk]();
+    S.ensureExtras(pr);
+    for (const sc of ['normal', 'n1_transfer', 'normal_future', 'worst_case']) {
+      const e = P.evaluateSwitchgear(pr, sc);
+      const b = window.SGCalcStatement.buildBody(pr, e);
+      assert.ok(!/NaN|undefined|Infinity|\[object/.test(b), `${mk}/${sc} has bad value`);
+      const s6 = b.split('<h2>6.')[1].split('</tbody>')[0];
+      const sum = [...s6.matchAll(/<td class="num">([\d,.-]+)<\/td><td class="num">[\d,.]+ %/g)].reduce((a, m) => a + Number(m[1].replace(/,/g, '')), 0);
+      near(sum, e.totals.grandTotalW, 1);
+      for (const id of Object.keys(window.SGCalcStatement.REFS)) assert.ok(b.includes(`id="ref-${id}"`));
+    }
+  }
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

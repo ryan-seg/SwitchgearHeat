@@ -4592,6 +4592,37 @@
       });
     }
 
+    const csEval = () => {
+      const allScenarios = window.SGPhysics.evaluateAllScenarios(project);
+      const activeSc = allScenarios.find((s) => s.id === project.activeScenario) || allScenarios[0];
+      return activeSc.result;
+    };
+    const btnCs = document.getElementById('btn-calc-statement');
+    if (btnCs) {
+      btnCs.addEventListener('click', () => {
+        try {
+          window.SGCalcStatement.openPrintable(project, csEval());
+        } catch (err) {
+          console.error(err);
+          alert('Calculation statement failed: ' + err.message);
+        }
+      });
+    }
+    const btnCsDoc = document.getElementById('btn-calc-statement-doc');
+    if (btnCsDoc) {
+      btnCsDoc.addEventListener('click', async () => {
+        try {
+          await window.SGCalcStatement.exportWord(project, csEval());
+          const orig = btnCsDoc.textContent;
+          btnCsDoc.textContent = '✓ Downloaded';
+          setTimeout(() => (btnCsDoc.textContent = orig), 2000);
+        } catch (err) {
+          console.error(err);
+          alert('Calculation statement export failed: ' + err.message);
+        }
+      });
+    }
+
     const btnWord = document.getElementById('btn-export-word');
     if (btnWord) {
       btnWord.addEventListener('click', () => {
