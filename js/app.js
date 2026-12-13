@@ -1872,9 +1872,9 @@
                   <span class="field-hint">kW or direct Amps</span>
                 </div>
                 <div class="field">
-                  ${lbl('Duty Factor', 'tier.loadFactor')}
+                  ${lbl('Load Factor (p)', 'tier.loadFactor')}
                   <input type="number" id="t-load-factor" value="${tier.loadFactor != null ? tier.loadFactor : 1.0}" min="0" max="1.25" step="0.05" placeholder="1.0" />
-                  <span class="field-hint">0.85–1.0 typ.</span>
+                  <span class="field-hint">Absorbed ÷ rated kW · 0.75–0.9 typ.</span>
                 </div>
               </div>
               ${
@@ -1905,23 +1905,99 @@
               <div class="load-summary-strip ${tr.isActive && tr.iOp > tier.ratedCurrentA * 1.001 ? 'overload' : ''}">
                 <span><strong>Actual I_op:</strong> ${tr.iOp.toFixed(1)} A (${(dl.loadRatio * 100).toFixed(1)}% of ${tier.ratedCurrentA} A ${tier.frameSize ? esc(tier.frameSize) : 'device'}) · ${tier.phases === '1P' ? '1P ' + Math.round(project.config.voltageV / Math.sqrt(3)) + 'V (1 fuse)' : tier.phases === '2P' ? '2P DP ' + Math.round(project.config.voltageV / Math.sqrt(3)) + 'V (2 fuses)' : '3P ' + project.config.voltageV + 'V (3 fuses)'}</span>
                 ${(() => {
-                  const V = Number(project.config.voltageV || 400);
-                  const pf = Math.min(1, Math.max(0.1, Number(tier.powerFactor) || 0.85));
-                  const eff = Math.min(1, Math.max(0.1, Number(tier.efficiency) || 0.93));
-                  const duty = tier.loadFactor != null ? Number(tier.loadFactor) : 1.0;
-                  const is1or2P = tier.phases === '1P' || tier.phases === '2P';
-                  const baseA = tier.loadInputMode === 'kw'
-                    ? (is1or2P ? (Number(tier.loadKw || 0) * 1000) / ((V / Math.sqrt(3)) * pf * eff) : (Number(tier.loadKw || 0) * 1000) / (Math.sqrt(3) * V * pf * eff))
-                    : Number(tier.operatingCurrentA || 0);
-                  const isFutSc = project.activeScenario === 'normal_future' || project.activeScenario === 'worst_case';
-                  const futPct = isFutSc && tier.status === 'active' ? (Number(project.config.globalFutureGrowthPct) || 0) : 0;
-                  const parts = [`Base ${tier.loadInputMode === 'kw' ? 'FLC' : 'Amps'} ${baseA.toFixed(1)} A`];
-                  if (Math.abs(duty - 1) > 0.001) parts.push(`× Duty ${duty.toFixed(2)}`);
-                  if (futPct > 0) parts.push(`× Future +${futPct}% (scenario)`);
-                  return `<span style="color:var(--text-2);">${parts.join(' ')} = ${tr.iOp.toFixed(1)} A</span>`;
+                  const d = tr.currentDetail || window.SGPhysics.calcFeederCurrentDetail(tier, project.config.voltageV);
+                  const parts = [`Base ${d.mode === 'kw' ? 'FLC' : 'Amps'} ${d.iFlcA.toFixed(1)} A`];
+                  if (d.kind === 'starter' && d.mode === 'kw' && d.noLoadPct != null) {
+                    parts.push(`× √(m²+(1−m²)·p²) [p=${d.loadFraction.toFixed(2)}, m=${(d.noLoadPct / 100).toFixed(2)}]`);
+                  } else if (Math.abs(d.loadFraction - 1) > 0.001) {
+                    parts.push(`× Load ${d.loadFraction.toFixed(2)}`);
+                  }
+                  if (d.kind === 'vsd' && d.mode === 'kw' && d.harmonicFactor > 1.0001) parts.push(`× Harmonics √(1+${(d.thdiPct / 100).toFixed(2)}²)`);
+                  if (d.futureFactor) parts.push(`× Future ${d.futureFactor.toFixed(2)}`);
+                  let txt = `${parts.join(' ')} = I_run ${d.iRunA.toFixed(1)} A`;
+                  if (d.hasDutyAdjustment) {
+                    txt += ` → thermal-equivalent I_eq = √(${d.runFraction.toFixed(2)}·I_run²${d.startDutyFrac > 0 ? ` + ${d.startsPerHour}×${d.startTimeS}s/3600·(${d.startMultiple}×FLC)²` : ''}) = ${tr.iOp.toFixed(1)} A`;
+                  }
+                  return `<span style="color:var(--text-2);">${txt}</span>`;
                 })()}
                 ${(tier.phases === '1P' || tier.phases === '2P') ? `<span style="color:var(--text-2);">3P Busbar/Incomer equivalent: ${(tr.iOp / 3).toFixed(1)} A/ph · 2-wire L+N take-off${dl.poleScale && Math.abs(dl.poleScale - 1) > 0.01 ? ` · Fuse/Pole scale: ${dl.activePoles}/${dl.nativePoles}` : ''}</span>` : ''}
               </div>
+              ${(() => {
+                const dflt = window.SGPhysics.STARTER_DEFAULTS[tier.category];
+                if (!dflt) return '';
+                const v = (x, d) => (x === '' || x == null ? d : x);
+                const runRow = `
+                  <div class="field">
+                    ${lbl('Running Time (%)', 'tier.runTimePct')}
+                    <input type="number" id="t-run-pct" value="${v(tier.runTimePct, 100)}" min="0" max="100" step="5" placeholder="100" />
+                    <span class="field-hint">Share of each hour running · continuous 100 · cycling 30–70</span>
+                  </div>`;
+                if (dflt.kind === 'vsd') {
+                  return `<div class="insp-section-title" style="margin-top:10px;">VSD Harmonics &amp; In-Cubicle Accessories</div>
+                    <div class="form-grid-3">
+                      <div class="field">
+                        ${lbl('Input THDi (%)', 'tier.vsdThdiPct')}
+                        <input type="number" id="t-vsd-thdi" value="${v(tier.vsdThdiPct, window.SGPhysics.DEFAULT_VSD_THDI_PCT)}" min="0" max="150" step="5" placeholder="35" />
+                        <span class="field-hint">6-pulse 80–100 no choke · 30–45 with choke · AFE ≤ 5</span>
+                      </div>
+                      <div class="field">
+                        ${lbl('Input Reactor', 'tier.vsdAccessories')}
+                        <select id="t-vsd-reactor">
+                          <option value="none" ${!tier.vsdInputReactor || tier.vsdInputReactor === 'none' ? 'selected' : ''}>None / DC choke built in</option>
+                          <option value="ac_reactor_3" ${tier.vsdInputReactor === 'ac_reactor_3' ? 'selected' : ''}>AC line reactor 3% Z (≈0.4% kW)</option>
+                          <option value="ac_reactor_5" ${tier.vsdInputReactor === 'ac_reactor_5' ? 'selected' : ''}>AC line reactor 5% Z (≈0.55% kW)</option>
+                        </select>
+                        <span class="field-hint">Inside the cubicle</span>
+                      </div>
+                      <div class="field">
+                        ${lbl('Output Filter', 'tier.vsdAccessories')}
+                        <select id="t-vsd-output">
+                          <option value="none" ${!tier.vsdOutputFilter || tier.vsdOutputFilter === 'none' ? 'selected' : ''}>None</option>
+                          <option value="dvdt" ${tier.vsdOutputFilter === 'dvdt' ? 'selected' : ''}>dV/dt filter (≈0.4% kW)</option>
+                          <option value="sine" ${tier.vsdOutputFilter === 'sine' ? 'selected' : ''}>Sine-wave filter (≈1.2% kW)</option>
+                        </select>
+                        <span class="field-hint">Long motor cables / older motors</span>
+                      </div>
+                    </div>
+                    <div class="form-grid-3">
+                      <div class="field">
+                        ${lbl('External EMC Filter', 'tier.vsdAccessories')}
+                        <select id="t-vsd-emc">
+                          <option value="0" ${!tier.vsdEmcFilter ? 'selected' : ''}>No (internal filter only)</option>
+                          <option value="1" ${tier.vsdEmcFilter ? 'selected' : ''}>Yes (≈0.15% kW)</option>
+                        </select>
+                        <span class="field-hint">C1/C2 EMC environments</span>
+                      </div>
+                      ${runRow}
+                    </div>`;
+                }
+                return `<div class="insp-section-title" style="margin-top:10px;">Motor Starting &amp; Duty Heat</div>
+                  <div class="form-grid-3">
+                    <div class="field">
+                      ${lbl('Starts per Hour', 'tier.startsPerHour')}
+                      <input type="number" id="t-starts" value="${v(tier.startsPerHour, 0)}" min="0" max="60" step="1" placeholder="0" />
+                      <span class="field-hint">0 = ignore · pumps 2–6 · compressors 6–12</span>
+                    </div>
+                    <div class="field">
+                      ${lbl('Start Current (× FLC)', 'tier.startCurrentMultiple')}
+                      <input type="number" id="t-start-k" value="${v(tier.startCurrentMultiple, dflt.k)}" min="1" max="10" step="0.1" placeholder="${dflt.k}" />
+                      <span class="field-hint">DOL 6–8 · Y-Δ 2–2.7 · soft 3–4</span>
+                    </div>
+                    <div class="field">
+                      ${lbl('Start Time (s)', 'tier.startTimeS')}
+                      <input type="number" id="t-start-t" value="${v(tier.startTimeS, dflt.t)}" min="0" max="120" step="1" placeholder="${dflt.t}" />
+                      <span class="field-hint">Pumps 2–5 · fans 10–30</span>
+                    </div>
+                  </div>
+                  <div class="form-grid-3">
+                    ${runRow}
+                    <div class="field">
+                      ${lbl('Motor No-Load Current (% FLC)', 'tier.noLoadCurrentPct')}
+                      <input type="number" id="t-noload" value="${v(tier.noLoadCurrentPct, window.SGPhysics.DEFAULT_NO_LOAD_PCT)}" min="0" max="80" step="5" placeholder="35" />
+                      <span class="field-hint">2-pole 20–30 · 4-pole 30–40 · small 40–60</span>
+                    </div>
+                  </div>`;
+              })()}
             </div>`
           : ''
       }
@@ -2165,7 +2241,7 @@
       renderAll();
     });
     on('t-frame-size', 'change', (e) => { pushUndo(); tier.frameSize = e.target.value.trim(); renderAll(); });
-    on('t-in', 'change', (e) => { pushUndo(); tier.ratedCurrentA = Math.max(1, Number(e.target.value) || 100); renderAll(); });
+    on('t-in', 'change', (e) => { pushUndo(); tier.ratedCurrentA = Math.max(1, Number(e.target.value) || 100); window.SGPhysics.syncVsdAccessories(tier); renderAll(); });
     on('t-pn', 'change', (e) => { pushUndo(); tier.ratedLossW = Math.max(0, Number(e.target.value) || 0); renderAll(); });
     on('t-pfix', 'change', (e) => { pushUndo(); tier.fixedLossW = Math.max(0, Number(e.target.value) || 0); renderAll(); });
 
@@ -2204,7 +2280,17 @@
     on('t-phases', 'change', (e) => { pushUndo(); tier.phases = e.target.value; renderAll(); });
     on('t-load-mode', 'change', (e) => { pushUndo(); tier.loadInputMode = e.target.value; renderAll(); });
     on('t-load-factor', 'change', (e) => { pushUndo(); tier.loadFactor = Math.max(0, Number(e.target.value)); renderAll(); });
-    on('t-kw', 'change', (e) => { pushUndo(); tier.loadKw = Math.max(0, Number(e.target.value) || 0); renderAll(); });
+    on('t-kw', 'change', (e) => { pushUndo(); tier.loadKw = Math.max(0, Number(e.target.value) || 0); window.SGPhysics.syncVsdAccessories(tier); renderAll(); });
+    const numOrBlank = (x, lo, hi) => (x === '' ? undefined : Math.min(hi, Math.max(lo, Number(x) || 0)));
+    on('t-run-pct', 'change', (e) => { pushUndo(); tier.runTimePct = numOrBlank(e.target.value, 0, 100); renderAll(); });
+    on('t-starts', 'change', (e) => { pushUndo(); tier.startsPerHour = numOrBlank(e.target.value, 0, 60); renderAll(); });
+    on('t-start-k', 'change', (e) => { pushUndo(); tier.startCurrentMultiple = numOrBlank(e.target.value, 1, 10); renderAll(); });
+    on('t-start-t', 'change', (e) => { pushUndo(); tier.startTimeS = numOrBlank(e.target.value, 0, 120); renderAll(); });
+    on('t-noload', 'change', (e) => { pushUndo(); tier.noLoadCurrentPct = numOrBlank(e.target.value, 0, 80); renderAll(); });
+    on('t-vsd-thdi', 'change', (e) => { pushUndo(); tier.vsdThdiPct = numOrBlank(e.target.value, 0, 150); renderAll(); });
+    on('t-vsd-reactor', 'change', (e) => { pushUndo(); tier.vsdInputReactor = e.target.value; window.SGPhysics.syncVsdAccessories(tier); renderAll(); });
+    on('t-vsd-output', 'change', (e) => { pushUndo(); tier.vsdOutputFilter = e.target.value; window.SGPhysics.syncVsdAccessories(tier); renderAll(); });
+    on('t-vsd-emc', 'change', (e) => { pushUndo(); tier.vsdEmcFilter = e.target.value === '1'; window.SGPhysics.syncVsdAccessories(tier); renderAll(); });
     on('t-pf', 'change', (e) => { pushUndo(); tier.powerFactor = Math.min(1, Math.max(0.1, Number(e.target.value) || 0.85)); renderAll(); });
     on('t-eff', 'change', (e) => { pushUndo(); tier.efficiency = Math.min(1, Math.max(0.1, Number(e.target.value) || 0.93)); renderAll(); });
     on('t-amps', 'change', (e) => { pushUndo(); tier.operatingCurrentA = Math.max(0, Number(e.target.value) || 0); renderAll(); });
@@ -2243,6 +2329,7 @@
         tier.loadInputMode = 'kw';
         tier.loadKw = c.defaultKw;
       }
+      window.SGPhysics.syncVsdAccessories(tier);
       if (tier.role === 'interconnector') {
         if (tier.n1TransferCurrentA == null) tier.n1TransferCurrentA = 850;
         if (!col.verticalBusbar) {
@@ -4648,7 +4735,7 @@
               </tr>
               <tr>
                 <td><strong>Step 3: Devices &amp; Drives</strong></td>
-                <td><code>P_op = P_fix + P_n·(I_op/I_n)²</code> (VSD/IGBT: <code>0.25 + 0.75·(I_op/I_n)</code>; 1P circuits use <code>V_ph = ${Math.round((cfg.voltageV || 400) / Math.sqrt(3))}V</code> &amp; <code>I_1P/3</code> on 3P bus)</td>
+                <td><code>P_op = P_fix + P_n·(I_op/I_n)²</code> (VSD/IGBT: <code>0.25 + 0.75·(I_op/I_n)</code>; 1P circuits use <code>V_ph = ${Math.round((cfg.voltageV || 400) / Math.sqrt(3))}V</code> &amp; <code>I_1P/3</code> on 3P bus). Motors: DOL/Y-Δ/soft-start current <code>I_FLC·√(m²+(1−m²)p²)</code>; VSD input <code>I_FLC·p·√(1+THDi²)</code>; starts &amp; running time via thermal-equivalent <code>I_eq = √(d·I_run² + (n·t/3600)·(k·I_FLC)²)</code>; VSD reactors/filters as I²R items; soft-start SCR <code>3·1.5V·I_start·n·t/3600</code></td>
                 <td class="num"><strong>${devicesW.toFixed(1)} W</strong></td>
                 <td>IEC TR 60890 · IEC 61800-9-2 · Eaton DS 10164</td>
               </tr>

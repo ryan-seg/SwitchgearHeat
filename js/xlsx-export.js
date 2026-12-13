@@ -627,7 +627,17 @@ window.SGXlsxExport = (function () {
       setCellValue(docFed, mapFed, `K${r}`, n1Val);
       setCellValue(docFed, mapFed, `L${r}`, Number(tier.powerFactor) || 0.85);
       setCellValue(docFed, mapFed, `M${r}`, Number(tier.efficiency) || 0.93);
-      setCellValue(docFed, mapFed, `N${r}`, tier.loadFactor != null ? Number(tier.loadFactor) : 1.0);
+      // The workbook computes I = FLC (or Amps) × N linearly. For motor starters / VSDs and circuits with
+      // starts or part-time running, export the equivalent factor I_eq / I_base so its currents match the app
+      // (magnetising current, VSD harmonics, starting I²t and running-time RMS).
+      let nFactor = tier.loadFactor != null ? Number(tier.loadFactor) : 1.0;
+      if (tier.role === 'feeder' && window.SGPhysics.calcFeederCurrentDetail) {
+        const det = window.SGPhysics.calcFeederCurrentDetail(tier, Number(cfg.voltageV) || 400);
+        if ((det.kind || det.hasDutyAdjustment) && det.mode !== 'load_pct' && det.iBaseA > 0) {
+          nFactor = Number((det.iEqA / det.iBaseA).toFixed(4));
+        }
+      }
+      setCellValue(docFed, mapFed, `N${r}`, nFactor);
     }
 
     // 6. Patch 07_Room_Ventilation (sheet9.xml)
@@ -1015,26 +1025,44 @@ window.SGXlsxExport = (function () {
       const natStr = (tpl && tpl.phases) || '3P';
       const natPoles = natStr === '1P' ? 1 : natStr === '2P' ? 2 : 3;
       const ratedIn = Math.max(1, Number(r.ratedCurrentA || 1));
-      const fixedW = Number(r.fixedLossW || 0);
-      const ratedVarW = Math.max(0, Number(r.ratedLossW || 0) - fixedW);
-      const lossModelLbl = isVsd ? 'VSD (IGBT)' : 'Quadratic (I²R)';
+      // Split the device the same way the physics engine does: rated losses are VARIABLE losses
+      // (fixed coil/electronics losses are separate), and only VSD power stages follow the IGBT curve.
+      const subsA = Array.isArray(tier.subComponents) && tier.subComponents.length > 0 ? tier.subComponents : null;
+      let varQuadW = 0;
+      let varIgbtW = 0;
+      if (subsA) {
+        subsA.forEach((sc) => {
+          const w = Math.max(0, Number(sc.ratedLossW) || 0);
+          if (sc.lossModel === 'vsd_efficiency') varIgbtW += w;
+          else varQuadW += w;
+        });
+      } else if (tier.lossModel === 'vsd_efficiency') {
+        varIgbtW = Math.max(0, Number(tier.ratedLossW) || 0);
+      } else {
+        varQuadW = Math.max(0, Number(tier.ratedLossW != null ? tier.ratedLossW : r.ratedLossW) || 0);
+      }
+      const fixedW = Number(r.fixedLossW || 0); // includes coils, electronics, fans & soft-start SCR allowance
+      const parts = [{ lbl: 'Quadratic (I²R)', fixed: fixedW, varW: varQuadW, link: (r.takeoffLossW || 0) + (r.cableLossW || 0), suffix: '' }];
+      if (varIgbtW > 0) parts.push({ lbl: 'VSD (IGBT)', fixed: 0, varW: varIgbtW, link: 0, suffix: ' — power stage' });
 
-      addCell(s3, r3, 1, r.colName, 4);
-      addCell(s3, r3, 2, r.tag, 5);
-      addCell(s3, r3, 3, r.description, 4);
-      addCell(s3, r3, 4, catBucket, 4);
-      addCell(s3, r3, 5, actPoles, 19);
-      addCell(s3, r3, 6, natPoles, 19);
-      addCell(s3, r3, 7, ratedIn, 19);
-      addCell(s3, r3, 8, Number(r.iOp.toFixed(1)), 7);
-      addCell(s3, r3, 9, Number(fixedW.toFixed(1)), 7);
-      addCell(s3, r3, 10, Number(ratedVarW.toFixed(1)), 7);
-      addCell(s3, r3, 11, lossModelLbl, 4);
-      addCell(s3, r3, 12, null, 10, `=IF(K${r3}="VSD (IGBT)",0.25+0.75*(H${r3}/MAX(1,G${r3})),((H${r3}/MAX(1,G${r3}))^2)*(E${r3}/MAX(1,F${r3})))`);
-      addCell(s3, r3, 13, null, 8, `=I${r3}+J${r3}*L${r3}`);
-      addCell(s3, r3, 14, Number(((r.takeoffLossW || 0) + (r.cableLossW || 0)).toFixed(1)), 7);
-      addCell(s3, r3, 15, null, 8, `=M${r3}+N${r3}`);
-      r3 += 1;
+      parts.forEach((pt) => {
+        addCell(s3, r3, 1, r.colName, 4);
+        addCell(s3, r3, 2, r.tag, 5);
+        addCell(s3, r3, 3, r.description + pt.suffix, 4);
+        addCell(s3, r3, 4, catBucket, 4);
+        addCell(s3, r3, 5, actPoles, 19);
+        addCell(s3, r3, 6, natPoles, 19);
+        addCell(s3, r3, 7, ratedIn, 19);
+        addCell(s3, r3, 8, Number(r.iOp.toFixed(1)), 7);
+        addCell(s3, r3, 9, Number(pt.fixed.toFixed(1)), 7);
+        addCell(s3, r3, 10, Number(pt.varW.toFixed(1)), 7);
+        addCell(s3, r3, 11, pt.lbl, 4);
+        addCell(s3, r3, 12, null, 10, `=IF(K${r3}="VSD (IGBT)",0.25+0.75*(H${r3}/MAX(1,G${r3})),((H${r3}/MAX(1,G${r3}))^2)*(E${r3}/MAX(1,F${r3})))`);
+        addCell(s3, r3, 13, null, 8, `=I${r3}+J${r3}*L${r3}`);
+        addCell(s3, r3, 14, Number(pt.link.toFixed(1)), 7);
+        addCell(s3, r3, 15, null, 8, `=M${r3}+N${r3}`);
+        r3 += 1;
+      });
     });
     const s3LastDataRow = Math.max(s3FirstRow, r3 - 1);
     if (r3 === s3FirstRow) {
@@ -1589,6 +1617,24 @@ window.SGXlsxExport = (function () {
             cell(r, 14, sIdx === 0 ? linkCableW : 0, sIdx === 0 ? 7 : 8);
             r += 1;
           });
+          if (dr.isActive && dr.scrStartW > 0) {
+            // Soft-starter thyristor conduction during starts (3 × V_T × I_start × n·t/3600), booked as fixed W
+            cell(r, 1, `${dr.colName} · ${dr.tag}`, 5);
+            cell(r, 2, `${dr.description} — Soft-start SCR conduction during starts (hourly average)`, 4);
+            cell(r, 3, sizeInfo, 4);
+            cell(r, 4, refInfo, 4);
+            cell(r, 5, stLbl, 4);
+            cell(r, 6, actP, 19);
+            cell(r, 7, natP, 19);
+            cell(r, 8, iOpEffective, 7);
+            cell(r, 9, Math.max(1, Number(dr.ratedCurrentA || 1)), 19);
+            cell(r, 10, Number(dr.scrStartW.toFixed(2)), 7);
+            cell(r, 11, 0, 7);
+            cell(r, 12, 'I²R', 4);
+            cell(r, 13, null, 8, `=IF(H${r}<=0,0,J${r}+K${r}*((H${r}/MAX(1,I${r}))^2)*(F${r}/MAX(1,G${r})))`);
+            cell(r, 14, 0, 8);
+            r += 1;
+          }
         } else {
           const isVsd = classifyRow(dr) === 'vsd' || tier.lossModel === 'vsd_efficiency';
           const curveLbl = isVsd ? 'IGBT' : 'I²R';

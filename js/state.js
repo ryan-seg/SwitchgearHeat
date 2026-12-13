@@ -701,7 +701,12 @@ window.SGState = (function () {
 
   function ensureExtras(project) {
     if (project.config) normalizeConfig(project.config);
-    (project.columns || []).forEach((col) => (col.tiers || []).forEach(normalizeTierLoad));
+    (project.columns || []).forEach((col) =>
+      (col.tiers || []).forEach((t) => {
+        normalizeTierLoad(t);
+        if (window.SGPhysics && window.SGPhysics.syncVsdAccessories) window.SGPhysics.syncVsdAccessories(t);
+      })
+    );
     if (!project.uiMode) project.uiMode = 'detailed'; // 'simple' | 'detailed'
     project.simpleMode = Object.assign(createDefaultSimpleMode(), project.simpleMode || {});
     if (!Array.isArray(project.simpleMode.tierGrid) || project.simpleMode.tierGrid.length === 0) {

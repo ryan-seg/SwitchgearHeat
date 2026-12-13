@@ -48,6 +48,53 @@ test('device loss: IEC TR 60890 quadratic scaling', () => {
   near(d.pTotalW, 18 + 55 * 0.5676 * 0.5676, 1e-6);
 });
 
+console.log('Motor starters & VSDs');
+const motor = (o) => Object.assign({ role: 'feeder', phases: '3P', loadInputMode: 'kw', loadKw: 37, powerFactor: 0.86, efficiency: 0.93, loadFactor: 1, ratedCurrentA: 100 }, o);
+test('DOL part load keeps magnetising current: 50% load → 58.5% of FLC', () => {
+  const d = P.calcFeederCurrentDetail(motor({ category: 'DOL Starter', loadFactor: 0.5 }), 400);
+  near(d.iRunA / d.iFlcA, Math.sqrt(0.35 ** 2 + (1 - 0.35 ** 2) * 0.25), 1e-9);
+});
+test('plain kW feeder (non-motor) still scales linearly', () => {
+  const d = P.calcFeederCurrentDetail(motor({ category: 'MCCB', loadFactor: 0.5 }), 400);
+  near(d.iRunA / d.iFlcA, 0.5, 1e-12);
+});
+test('VSD input current includes harmonic RMS uplift √(1+THDi²)', () => {
+  const d = P.calcFeederCurrentDetail(motor({ category: 'VSD / Inverter', vsdThdiPct: 40, loadFactor: 0.8 }), 400);
+  near(d.iRunA, d.iFlcA * 0.8 * Math.sqrt(1.16), 1e-9);
+});
+test('DOL starting I²t: 10 starts/h × 5 s at 7×FLC', () => {
+  const d = P.calcFeederCurrentDetail(motor({ category: 'DOL Starter', startsPerHour: 10, startCurrentMultiple: 7, startTimeS: 5 }), 400);
+  near(d.iEqA, d.iFlcA * Math.sqrt(1 + (50 / 3600) * 49), 1e-9);
+});
+test('run-time fraction gives RMS equivalent: 50% running → I·√0.5', () => {
+  const d = P.calcFeederCurrentDetail(motor({ category: 'DOL Starter', runTimePct: 50 }), 400);
+  near(d.iEqA, d.iRunA * Math.SQRT1_2, 1e-9);
+});
+test('defaults (no starts, 100% run) leave current unchanged', () => {
+  const d = P.calcFeederCurrentDetail(motor({ category: 'Star-Delta Starter' }), 400);
+  near(d.iEqA, d.iRunA, 1e-12);
+});
+test('soft starter: SCR start conduction allowance = 3·V_T·I_start·(n·t/3600)', () => {
+  const lib = window.SGCatalog.DEFAULT_DEVICE_TEMPLATES;
+  const t = S.makeTierFromTemplate('ss-37kw', { startsPerHour: 6, startTimeS: 12, startCurrentMultiple: 3.5 }, lib);
+  const det = P.calcFeederCurrentDetail(t, 400);
+  const dl = P.calcDeviceLoss(t, det.iEqA, 400, true);
+  near(dl.scrStartW, 3 * 1.5 * 3.5 * det.iFlcA * (72 / 3600), 0.006);
+});
+test('VSD accessories become I²R sub-components and add loss', () => {
+  const lib = window.SGCatalog.DEFAULT_DEVICE_TEMPLATES;
+  const t = S.makeTierFromTemplate('vsd-37kw', {}, lib);
+  const before = P.calcDeviceLoss(t, 60, 400, true).pTotalW;
+  t.vsdInputReactor = 'ac_reactor_3'; t.vsdOutputFilter = 'sine'; t.vsdEmcFilter = true;
+  P.syncVsdAccessories(t);
+  assert.strictEqual(t.subComponents.filter((s) => s.accessory).length, 3);
+  const after = P.calcDeviceLoss(t, 60, 400, true).pTotalW;
+  near(after - before, (148 + 444 + 55.5) * (60 / 80) ** 2, 0.5);
+  t.vsdOutputFilter = 'none'; t.vsdInputReactor = 'none'; t.vsdEmcFilter = false;
+  P.syncVsdAccessories(t);
+  assert.strictEqual(t.subComponents.filter((s) => s.accessory).length, 0);
+});
+
 console.log('Presets');
 const presets = ['createDefaultProject', 'createLevel2EssentialProject', 'createDualIncomerProject', 'createBlankProject'];
 presets.forEach((k) => {
@@ -63,7 +110,8 @@ test('Level 2 preset: motor/fuse loads honour kW & load-% inputs, spare carries 
   const pr = S.createLevel2EssentialProject();
   const rows = P.evaluateSwitchgear(pr, 'normal').deviceRows;
   const byTag = Object.fromEntries(rows.map((r) => [r.tag, r]));
-  near(byTag['M-101'].iOp, 115.2, 0.1, 'M-101');
+  // 75 kW DOL @85%: FLC 135.5 A × √(0.35² + (1−0.35²)·0.85²) = 117.8 A (magnetising floor)
+  near(byTag['M-101'].iOp, 117.84, 0.05, 'M-101');
   near(byTag['F-201'].iOp, 96, 0.01, 'F-201 (160 A × 60%)');
   near(byTag['F-301'].iOp, 75, 0.01, 'F-301 (125 A × 60%)');
   assert.strictEqual(byTag['SPARE-1'].role, 'spacer');
