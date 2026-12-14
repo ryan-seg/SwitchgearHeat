@@ -11,6 +11,10 @@ require(path.join(__dirname, '../js/catalog.js'));
 require(path.join(__dirname, '../js/physics.js'));
 require(path.join(__dirname, '../js/state.js'));
 require(path.join(__dirname, '../js/calc-statement.js'));
+require(path.join(__dirname, '../js/cooling-estimate.js'));
+global.TextEncoder = global.TextEncoder || require('util').TextEncoder;
+require(path.join(__dirname, '../js/xlsx-template-data.js'));
+require(path.join(__dirname, '../js/xlsx-export.js'));
 const P = window.SGPhysics;
 const S = window.SGState;
 
@@ -186,6 +190,30 @@ test('Calc statement: grade A shown, edited datasheet value downgraded to C', ()
   sc.ratedLossW = Number(sc.ratedLossW) + 5;
   b = window.SGCalcStatement.buildBody(pr, P.evaluateSwitchgear(pr, 'normal'));
   assert.ok(b.includes('User-edited value (datasheet'), 'edited value flagged');
+});
+
+
+test('Cooling estimate: groups add up to the app total; Excel export builds', () => {
+  for (const mk of ['createDefaultProject', 'createDualIncomerProject', 'createLevel2EssentialProject', 'createBlankProject']) {
+    const pr = S[mk]();
+    S.ensureExtras(pr);
+    for (const sc of ['normal', 'n1_transfer', 'normal_future', 'worst_case']) {
+      const m = window.SGCoolingEstimate.buildModel(pr, sc);
+      near(m.totalW, m.grandTotalW, 0.5, `${mk}/${sc}`);
+      assert.ok(['natural', 'mechanical', 'active_ac'].includes(m.room.verdictCode));
+      const html = window.SGCoolingEstimate.buildBody(m);
+      assert.ok(!/NaN|undefined|Infinity/.test(html), `${mk}/${sc} bad value`);
+      m.refIds.forEach((id) => assert.ok(window.SGCalcStatement.REFS[id], `ref ${id} exists`));
+    }
+  }
+  const pr = S.createDefaultProject();
+  S.ensureExtras(pr);
+  const m = window.SGCoolingEstimate.buildModel(pr, 'normal');
+  assert.ok(m.lines.some((l) => /DOL starters \(4×\)/.test(l.name)), 'DOL starters not mistaken for star-delta');
+  assert.strictEqual(m.room.verdictCode, 'natural');
+  assert.strictEqual(window.SGCoolingEstimate.buildModel(pr, 'worst_case').room.verdictCode, 'mechanical');
+  const bytes = window.SGXlsxExport.buildCoolingEstimateXlsxBytes(pr, 'normal');
+  assert.ok(bytes.length > 2000);
 });
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

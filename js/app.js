@@ -3185,6 +3185,35 @@
   }
 
   // --- TAB 6: Configurable Report & Output Builder ---
+  /** Wire a Cooling Estimate PDF / Excel button pair (toolbar and report tab). */
+  function bindCoolingButtons(pdfId, xlsxId) {
+    const bPdf = document.getElementById(pdfId);
+    if (bPdf) {
+      bPdf.addEventListener('click', () => {
+        try {
+          window.SGCoolingEstimate.openPrintable(project, project.activeScenario);
+        } catch (err) {
+          console.error(err);
+          alert('Cooling estimate failed: ' + err.message);
+        }
+      });
+    }
+    const bX = document.getElementById(xlsxId);
+    if (bX) {
+      bX.addEventListener('click', () => {
+        try {
+          window.SGXlsxExport.exportCoolingEstimateExcel(project, project.activeScenario);
+          const orig = bX.textContent;
+          bX.textContent = '✓ Exported';
+          setTimeout(() => (bX.textContent = orig), 2000);
+        } catch (err) {
+          console.error(err);
+          alert('Cooling estimate export failed: ' + err.message);
+        }
+      });
+    }
+  }
+
   async function triggerExcelWorkbookExport(btnEl) {
     const orig = btnEl ? btnEl.textContent : '';
     try {
@@ -3384,6 +3413,8 @@
           <div class="toolbar-group">
             <button id="rep-btn-print" class="btn btn-sm btn-primary">🖨 Print / Save PDF</button>
             <button id="rep-btn-dl-word" class="btn btn-sm btn-primary" title="Download formatted Engineering Calculation Note (.doc for Microsoft Word) matching Section 6.1 / 6.2 / Appendix A">📝 Download Word (.doc)</button>
+            <button id="rep-btn-cooling-pdf" class="btn btn-sm btn-primary" title="Short Switchroom Cooling Estimate (PDF): heat by source, evidence, natural vs mechanical vs active cooling and how much">❄ Cooling Estimate (PDF)</button>
+            <button id="rep-btn-cooling-xlsx" class="btn btn-sm btn-primary" title="Short Switchroom Cooling Estimate as one-sheet Excel with live formulas">❄ Cooling Estimate (.xlsx)</button>
             <button id="rep-btn-dl-xlsx" class="btn btn-sm btn-primary">📊 Download Excel (.xlsx)</button>
             <button id="rep-btn-dl-basic-xlsx" class="btn btn-sm btn-primary" title="Export Basic Single-Sheet Vertical Excel: GA -> Busbars -> Devices (incl. Star-Delta & VSD breakdown) -> Room Cooling & References">📋 Basic Excel (.xlsx)</button>
             <button id="rep-btn-dl-crude-xlsx" class="btn btn-sm btn-secondary" title="Export Crude (~500 W) Single-Sheet Excel: Busbar Power (HBB/VBB, no links) + Devices + Thermal Calcs rounded to nearest 500 W">⚡ Crude ~500W (.xlsx)</button>
@@ -3446,6 +3477,7 @@
       setTimeout(() => (btn.textContent = orig), 1800);
     });
     document.getElementById('rep-btn-dl-xlsx').addEventListener('click', () => triggerExcelWorkbookExport(document.getElementById('rep-btn-dl-xlsx')));
+    bindCoolingButtons('rep-btn-cooling-pdf', 'rep-btn-cooling-xlsx');
     const repBasicXlsx = document.getElementById('rep-btn-dl-basic-xlsx');
     if (repBasicXlsx) {
       repBasicXlsx.addEventListener('click', () => {
@@ -4629,6 +4661,8 @@
         }
       });
     }
+
+    bindCoolingButtons('btn-cooling-pdf', 'btn-cooling-xlsx');
 
     const btnWord = document.getElementById('btn-export-word');
     if (btnWord) {

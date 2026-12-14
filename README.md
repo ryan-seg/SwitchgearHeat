@@ -35,6 +35,16 @@ Because this application is 100% static HTML/CSS/JavaScript with zero external C
 
 ---
 
+## Switchroom Cooling Estimate
+The **❄ Cooling Estimate** buttons (toolbar and Report tab) give a short screening output for the active scenario, as a print-ready page (PDF) or a one-sheet Excel file:
+
+1. **The answer first:** natural ventilation sufficient / mechanical ventilation required / active cooling required, plus how much (louvre free area, fan L/s and m³/h, or cooling kW).
+2. **Heat generated:** grouped by source (busbars, links and joints, incomers, feeders, DOL, star-delta, soft starters, VSDs, auxiliaries). Each group shows how it is calculated, its watts and share, and its evidence (manufacturer datasheet %, typical %, allowance %).
+3. **Room heat balance:** design load, required airflow and air changes (BS 5925), natural stack capacity and louvre area needed (CIBSE AM10), and room temperature on natural ventilation.
+4. **References** with links.
+
+In the Excel version, heat values and room inputs are blue input cells. Every result, including the verdict and the "how much" line, is a live formula. The full component-by-component working stays in the Calc Statement.
+
 ## Heat Loss Calculation Statement
 
 The **🧾 Calc Statement** buttons produce one referenced calculation document (print/PDF or Word `.doc`) in this order:

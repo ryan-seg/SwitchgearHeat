@@ -53,6 +53,8 @@
         <button id="btn-load-json" class="btn btn-secondary" title="Load project from JSON">Load JSON</button>
         <input id="file-load-json" type="file" accept=".json" style="display:none" />
         <button id="btn-share-link" class="btn btn-secondary" title="Copy shareable web URL containing this switchboard">Share Link</button>
+        <button id="btn-cooling-pdf" class="btn btn-primary" title="Switchroom Cooling Estimate: total switchgear heat by source with method and evidence, room heat balance, and whether natural ventilation is enough or what fans / air conditioning are needed and how much. Opens ready to print / save as PDF.">❄ Cooling Estimate (PDF)</button>
+        <button id="btn-cooling-xlsx" class="btn btn-primary" title="Switchroom Cooling Estimate as a one-sheet Excel file with live formulas: edit the heat or room inputs and the cooling verdict recalculates.">❄ Cooling Estimate (.xlsx)</button>
         <button id="btn-export-xlsx" class="btn btn-primary" title="Export live project directly into the 10-sheet macro-free protected Excel workbook (.xlsx) with Live SLD & GA Heat Maps">📊 Export Excel (.xlsx)</button>
         <button id="btn-export-basic-xlsx" class="btn btn-secondary" title="Export Basic Single-Sheet Vertical Excel (.xlsx): High-Level GA -> Busbar CSA & Section Resistance -> Devices, Star-Delta & VSD Breakdown -> Room Cooling (Vreq, ACH, Vnat, Air Density, cp & Sources)">📋 Basic Excel (.xlsx)</button>
         <button id="btn-export-crude-xlsx" class="btn btn-secondary" title="Export Crude (~500 W) Single-Sheet Excel (.xlsx): Busbar Power (HBB & VBB, no links/joints) + Devices + Thermal Calcs rounded to nearest 500 W">⚡ Crude ~500W (.xlsx)</button>
@@ -215,6 +217,7 @@
   <script src="./js/help.js?v=4.4.0"></script>
   <script src="./js/report.js?v=4.4.0"></script>
   <script src="./js/calc-statement.js?v=4.4.0"></script>
+  <script src="./js/cooling-estimate.js?v=4.4.0"></script>
   <script src="./js/xlsx-template-data.js?v=4.4.0"></script>
   <script src="./js/xlsx-export.js?v=4.4.0"></script>
   <script src="./js/app.js?v=4.4.0"></script>

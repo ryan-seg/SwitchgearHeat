@@ -190,6 +190,16 @@ window.SGCalcStatement = (function () {
     return { refs: ['S2'], grade: 'B', basis: (tier && tier.sourceRef) || 'Typical device loss' };
   }
 
+  /** Evidence source for breakdown entry b (index i) of a tier's device loss. */
+  function componentSource(b, i, tier) {
+    const subs = Array.isArray(tier.subComponents) && tier.subComponents.length ? tier.subComponents : null;
+    const sc = subs ? subs[i] : null;
+    if (/SCR conduction/.test(b.name)) return { refs: ['S9', 'M5'], grade: 'C', basis: '3 × 1.5 V × I_start × n·t/3600' };
+    const ds = b.src || (sc && sc.src) || (!subs ? tier.src : null);
+    if (ds) return datasheetSource(ds, b);
+    return sourceFor(b.name, sc && sc.kind, tier, b.lossModel || (sc ? sc.lossModel : tier.lossModel));
+  }
+
   /** Source line for a component carrying manufacturer datasheet data; downgraded if the user has edited it. */
   function datasheetSource(ds, b) {
     const refs = ds.ref ? [ds.ref] : ['S1'];
@@ -493,11 +503,7 @@ window.SGCalcStatement = (function () {
           const sc = subs ? subs[i] : null;
           const isScr = /SCR conduction/.test(b.name);
           const lm = b.lossModel || (sc ? sc.lossModel : tier.lossModel);
-          const ds = b.src || (sc && sc.src) || (!subs ? tier.src : null);
-          let src;
-          if (isScr) src = { refs: ['S9', 'M5'], grade: 'C', basis: '3 × 1.5 V × I_start × n·t/3600' };
-          else if (ds) src = datasheetSource(ds, b);
-          else src = sourceFor(b.name, sc && sc.kind, tier, lm);
+          const src = componentSource(b, i, tier);
           const inA = b.ratedCurrentA != null ? b.ratedCurrentA : dl.iRated;
           const r = b.loadRatio != null ? b.loadRatio : dl.loadRatio;
           let scaling;
@@ -713,5 +719,5 @@ window.SGCalcStatement = (function () {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }
 
-  return { REFS, buildFrontViewSVG, buildBody, buildHTMLDocument, openPrintable, exportWord, sourceFor };
+  return { REFS, GRADE_TEXT, buildFrontViewSVG, buildBody, buildHTMLDocument, openPrintable, exportWord, sourceFor, componentSource };
 })();
