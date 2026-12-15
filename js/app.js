@@ -4567,21 +4567,6 @@
       });
     }
 
-    const btnCrudeXlsx = document.getElementById('btn-export-crude-xlsx');
-    if (btnCrudeXlsx) {
-      btnCrudeXlsx.addEventListener('click', () => {
-        try {
-          window.SGXlsxExport.exportCrude500WExcel(project);
-          const orig = btnCrudeXlsx.textContent;
-          btnCrudeXlsx.textContent = '✓';
-          setTimeout(() => (btnCrudeXlsx.textContent = orig), 2000);
-        } catch (err) {
-          console.error('Crude Excel export failed:', err);
-          alert('Crude Excel export failed: ' + err.message);
-        }
-      });
-    }
-
     const btnSimpXlsx = document.getElementById('btn-export-simple-xlsx');
     if (btnSimpXlsx) {
       btnSimpXlsx.addEventListener('click', () => {

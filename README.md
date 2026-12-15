@@ -45,7 +45,7 @@ Everything is under **⬇ Export** in the top bar and uses the scenario selected
 | **Calculation Statement** | Full referenced calculation for review or submission: front view, every busbar segment, every device by component, datasheet sources. | PDF, Word |
 | **Engineering Report** | Formatted calculation note with the sections, scenarios and sign-off set in the Report tab. | PDF, Word |
 | **Full Workbook** | The 10-sheet protected CEI-TH-001 Excel workbook with SLD and GA heat maps. | Excel |
-| *More formats:* Simplified Audit, Basic calculation, Crude ~500 W, Data table | Older spreadsheet layouts kept for existing users, and a flat CSV of results. The Crude ~500 W sheet is superseded by the Cooling Estimate. | Excel, CSV |
+| *More formats:* Simplified Audit, Basic calculation, Data table | Older spreadsheet layouts kept for existing users, and a flat CSV of results. | Excel, CSV |
 
 ## Switchroom Cooling Estimate
 **Export → Cooling Estimate** gives a short screening output for the active scenario, as a print-ready page (PDF) or a one-sheet Excel file:
