@@ -43,7 +43,9 @@ The **❄ Cooling Estimate** buttons (toolbar and Report tab) give a short scree
 3. **Room heat balance:** design load, required airflow and air changes (BS 5925), natural stack capacity and louvre area needed (CIBSE AM10), and room temperature on natural ventilation.
 4. **References** with links.
 
-In the Excel version, heat values and room inputs are blue input cells. Every result, including the verdict and the "how much" line, is a live formula. The full component-by-component working stays in the Calc Statement.
+Every calculated figure carries a calculation number (C1, C2 …) linking to **Appendix A — Calculation register** at the end. Each entry gives the equation, the values substituted and the result, with tables for busbar segments, vertical busbar sections, links and joints, and every device component (I_op derivation, I_n, P_n, P_fixed, scaling, heat, evidence grade and source).
+
+In the Excel version the register is a second sheet, `Calc_Register`, whose rows hold the inputs (blue) and live formulas. The heat figures on the first sheet are formulas pointing to it. Room inputs are blue input cells on the first sheet. Every result, including the verdict and the "how much" line, is a live formula.
 
 ## Heat Loss Calculation Statement
 

@@ -2191,90 +2191,277 @@ window.SGXlsxExport = (function () {
     return bytes.length;
   }
 
+  function buildCoolingStylesXml() {
+    // Simplified styles + 20: input 0.000000 · 21: input 0.000 · 22: result 0.0000
+    return buildSimplifiedStylesXml()
+      .replace('<numFmts count="4">', '<numFmts count="6"><numFmt numFmtId="168" formatCode="0.000000"/><numFmt numFmtId="169" formatCode="0.0000"/>')
+      .replace('<cellXfs count="20">', '<cellXfs count="23">')
+      .replace('</cellXfs>',
+        '<xf numFmtId="168" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+        '<xf numFmtId="166" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+        '<xf numFmtId="169" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>' +
+        '</cellXfs>');
+  }
+
   // =========================================================================
-  // SWITCHROOM COOLING ESTIMATE (.xlsx) — one sheet, live formulas
-  //  1. Heat generated (grouped, method, evidence) — W values are editable inputs
-  //  2. Room & design inputs
-  //  3. Cooling calculation (BS 5925 heat balance, CIBSE AM10 stack flow)
-  //  4. Result: natural / mechanical / active cooling and how much
-  //  5. References
+  // SWITCHROOM COOLING ESTIMATE (.xlsx) — two sheets, live formulas
+  //  Sheet 1 "Cooling_Estimate": heat by source, room inputs, cooling calc, result, references
+  //  Sheet 2 "Calc_Register": every calculated value (C1, C2 …) with equation, inputs and
+  //           live formulas; sheet 1 heat figures are formulas pointing here.
   // =========================================================================
   function buildCoolingEstimateXlsxBytes(project, scenario) {
     const m = window.SGCoolingEstimate.buildModel(project, scenario);
     const rv = m.room;
+    const W = m.work;
     const REFS = (window.SGCalcStatement && window.SGCalcStatement.REFS) || {};
     const meta = project.meta || {};
-    const rows = new Map();
-    const rowH = new Map();
-    const merges = [];
-    const maxCol = 6;
-    const cell = (r, c, val, st, form) => {
-      if (!rows.has(r)) rows.set(r, []);
-      rows.get(r).push(form ? { c, f: form, s: st } : { c, v: val, s: st });
-    };
-    const merge = (r, c1, c2) => { if (c2 > c1) merges.push(`${colToLetter(c1)}${r}:${colToLetter(c2)}${r}`); };
+    const RS = 'Calc_Register';
+    const X = (ref) => `'${RS}'!${ref}`;
     const r1 = (v, d) => Number(Number(v || 0).toFixed(d));
+    const mkSheet = () => {
+      const rows = new Map();
+      const rowH = new Map();
+      const merges = [];
+      return {
+        rows, rowH, merges,
+        cell(r, c, val, st, form) {
+          if (!rows.has(r)) rows.set(r, []);
+          rows.get(r).push(form ? { c, f: form, s: st } : { c, v: val, s: st });
+        },
+        merge(r, c1, c2) { if (c2 > c1) merges.push(`${colToLetter(c1)}${r}:${colToLetter(c2)}${r}`); },
+      };
+    };
+    const calcById = new Map(m.calcs.map((c) => [c.id, c]));
 
-    rowH.set(1, 28);
-    cell(1, 1, `${meta.projectName || 'LV Switchboard'} — SWITCHROOM COOLING ESTIMATE`, 1); merge(1, 1, maxCol);
-    rowH.set(2, 32);
-    cell(2, 1, `Project ${meta.projectNumber || '—'} · Scenario: ${m.scenarioLabel} · Screening estimate: is natural ventilation enough, and if not, what cooling and how much. Blue cells are inputs: change them and the result recalculates.`, 15); merge(2, 1, maxCol);
+    // ---------------- Sheet 2: register, heat part ----------------
+    const R = mkSheet();
+    const RC = 12; // columns A..L
+    let q = 1;
+    R.rowH.set(q, 28);
+    R.cell(q, 1, `${meta.projectName || 'LV Switchboard'} — CALCULATION REGISTER`, 1); R.merge(q, 1, RC);
+    q += 1;
+    R.rowH.set(q, 32);
+    R.cell(q, 1, 'Every calculated value in the Cooling Estimate, numbered C1, C2 …: the equation, the input values (blue, editable) and the result as a live formula. The heat figures on the Cooling_Estimate sheet are taken from here, so changing an input here updates the whole estimate.', 15); R.merge(q, 1, RC);
+    q += 2;
+    const entryHead = (c) => {
+      R.rowH.set(q, 22);
+      R.cell(q, 1, `${c.id} — ${c.title}${c.refs && c.refs.length ? `   [${c.refs.join(', ')}]` : ''}`, 2); R.merge(q, 1, RC);
+      q += 1;
+      R.rowH.set(q, c.eq.length > 110 ? 30 : 19);
+      R.cell(q, 1, `Equation: ${c.eq}`, 15); R.merge(q, 1, RC);
+      q += 1;
+    };
+    const header = (cols) => {
+      R.rowH.set(q, 30);
+      cols.forEach((h, i) => { if (h != null) R.cell(q, i + 1, h, 3); });
+      q += 1;
+    };
+    const resultCell = {}; // calc id -> cell on sheet 2 holding the result
+    const resRacCell = [];
 
-    // 1. Heat
+    m.calcs.forEach((c) => {
+      if (c.kind === 'res') {
+        const b = W.busRes[c.idx];
+        entryHead(c);
+        header(['Busbar', 'ρ20 (Ω·mm²/m)', 'A (mm²)', 'α20 (1/K)', 'T (°C)', 'k_ac', 'R_dc,20 (µΩ/m)', 'R_dc,T (µΩ/m)', 'R_ac (µΩ/m)', null, null, 'Formula']);
+        R.cell(q, 1, b.label, 5);
+        R.cell(q, 2, b.rho20, 20); R.cell(q, 3, r1(b.areaMm2, 2), 7); R.cell(q, 4, b.alpha20, 20); R.cell(q, 5, r1(b.tempC, 1), 7); R.cell(q, 6, r1(b.kAc, 4), 21);
+        R.cell(q, 7, null, 10, `=B${q}/C${q}*1000000`);
+        R.cell(q, 8, null, 10, `=G${q}*(1+D${q}*(E${q}-20))`);
+        R.cell(q, 9, null, 13, `=H${q}*F${q}`);
+        R.cell(q, 12, 'G = ρ20/A; H = G·(1+α20·(T−20)); I = k_ac·H', 4);
+        resRacCell[c.idx] = `I${q}`;
+        resultCell[c.id] = `I${q}`;
+        q += 2;
+      } else if (c.kind === 'hbb') {
+        entryHead(c);
+        header(['Segment', 'I (A)', 'L (m)', `R_ac (µΩ/m) = from ${m.ids.res[0]}`, 'n conductors', 'Neutral W/m', 'W/m', 'Conductor W', 'R_joint (µΩ)', 'Joint W', 'Total W', 'Formula']);
+        const s0 = q;
+        W.hbbSegs.forEach((s) => {
+          R.cell(q, 1, s.label, 4);
+          R.cell(q, 2, r1(s.I, 3), 7); R.cell(q, 3, r1(s.L, 3), 21);
+          R.cell(q, 4, null, 9, `=${resRacCell[0]}`);
+          R.cell(q, 5, s.n, 19); R.cell(q, 6, r1(s.neutralWPerM, 4), 7);
+          R.cell(q, 7, null, 9, `=E${q}*B${q}^2*D${q}/1000000+F${q}`);
+          R.cell(q, 8, null, 9, `=G${q}*C${q}`);
+          R.cell(q, 9, r1(s.jointR * 1e6, 3), 7);
+          R.cell(q, 10, null, 9, `=3*B${q}^2*I${q}/1000000`);
+          R.cell(q, 11, null, 9, `=H${q}+J${q}`);
+          R.cell(q, 12, 'G = n·I²·R_ac + N; H = G·L; J = 3·I²·R_joint', 4);
+          q += 1;
+        });
+        R.cell(q, 1, `Total ${c.id}`, 12);
+        R.cell(q, 11, null, 13, W.hbbSegs.length ? `=SUM(K${s0}:K${q - 1})` : '=0');
+        resultCell[c.id] = `K${q}`;
+        q += 2;
+      } else if (c.kind === 'vbb') {
+        entryHead(c);
+        header(['Section', 'I (A)', 'L (m)', 'R_ac (µΩ/m)', 'n conductors', 'Neutral W/m', 'W/m', 'Heat W', null, null, null, 'Formula']);
+        const s0 = q;
+        W.vbbSecs.forEach((v) => {
+          R.cell(q, 1, v.label, 4);
+          R.cell(q, 2, r1(v.I, 3), 7); R.cell(q, 3, r1(v.L, 3), 21);
+          const rc = resRacCell[v.resIdx];
+          if (rc) R.cell(q, 4, null, 9, `=${rc}`); else R.cell(q, 4, r1(v.rAc * 1e6, 3), 7);
+          R.cell(q, 5, v.n, 19); R.cell(q, 6, r1(v.neutralWPerM, 4), 7);
+          R.cell(q, 7, null, 9, `=E${q}*B${q}^2*D${q}/1000000+F${q}`);
+          R.cell(q, 8, null, 9, `=G${q}*C${q}`);
+          R.cell(q, 12, `R_ac from ${v.resIdx != null ? m.ids.res[v.resIdx] : 'entered'}; H = (n·I²·R_ac + N)·L`, 4);
+          q += 1;
+        });
+        R.cell(q, 1, `Total ${c.id}`, 12);
+        R.cell(q, 8, null, 13, W.vbbSecs.length ? `=SUM(H${s0}:H${q - 1})` : '=0');
+        resultCell[c.id] = `H${q}`;
+        q += 2;
+      } else if (c.kind === 'links') {
+        entryHead(c);
+        header(['Ref / type', 'I (A)', 'L (m)', 'R_ac (µΩ/m)', 'n conductors', 'Other W/m (neutral or cable)', 'W/m', 'Conductor W', 'N joints', 'R_joint (µΩ)', 'Total W', 'Formula']);
+        const s0 = q;
+        W.links.forEach((l) => {
+          const extra = l.cable ? l.wPerM : l.wPerM - l.n * l.I * l.I * l.rAc;
+          R.cell(q, 1, `${l.tag} — ${l.type}${l.area ? ` (${r1(l.area, 0)} mm²)` : ''}`, 4);
+          R.cell(q, 2, r1(l.I, 3), 7); R.cell(q, 3, r1(l.L, 3), 21);
+          R.cell(q, 4, r1(l.cable ? 0 : l.rAc * 1e6, 3), 7);
+          R.cell(q, 5, l.cable ? 0 : l.n, 19);
+          R.cell(q, 6, r1(Math.abs(extra) < 1e-9 ? 0 : extra, 4), 7);
+          R.cell(q, 7, null, 9, `=E${q}*B${q}^2*D${q}/1000000+F${q}`);
+          R.cell(q, 8, null, 9, `=G${q}*C${q}`);
+          R.cell(q, 9, l.jointN, 19);
+          R.cell(q, 10, r1(l.jointR * 1e6, 3), 7);
+          R.cell(q, 11, null, 9, `=H${q}+I${q}*B${q}^2*J${q}/1000000`);
+          R.cell(q, 12, 'K = (n·I²·R_ac + other)·L + N_joints·I²·R_joint', 4);
+          q += 1;
+        });
+        R.cell(q, 1, `Total ${c.id}`, 12);
+        R.cell(q, 11, null, 13, W.links.length ? `=SUM(K${s0}:K${q - 1})` : '=0');
+        resultCell[c.id] = `K${q}`;
+        q += 2;
+      } else if (c.kind === 'group') {
+        const g = W.deviceGroups[c.idx];
+        entryHead(c);
+        header(['Device / component', 'I_op (A)', 'I_n (A)', 'P_n (W)', 'P_fixed (W)', 'Model', 'Pole scale', 'I_op / I_n', 'Factor', 'Heat (W)', 'Evidence', 'Source / basis']);
+        const subs = [];
+        g.devices.forEach((d) => {
+          const dr = q;
+          R.rowH.set(q, d.iBasis.length > 120 ? 44 : 30);
+          R.cell(q, 1, `${d.tag} — ${d.desc}`, 5);
+          R.cell(q, 2, r1(d.iOp, 3), 7);
+          R.cell(q, 3, d.iBasis, 15); R.merge(q, 3, RC);
+          q += 1;
+          const c0 = q;
+          d.comps.forEach((cp) => {
+            R.cell(q, 1, cp.name, 4);
+            R.cell(q, 2, null, 9, `=B${dr}`);
+            R.cell(q, 3, r1(cp.In, 3), 7); R.cell(q, 4, r1(cp.Pn, 3), 7); R.cell(q, 5, r1(cp.Pfix, 3), 7);
+            R.cell(q, 6, cp.model, 6);
+            R.cell(q, 7, r1(cp.poleScale, 4), 7);
+            R.cell(q, 8, null, 10, `=IF(C${q}>0,B${q}/C${q},0)`);
+            R.cell(q, 9, null, 10, `=IF(F${q}="vsd",0.25+0.75*H${q},IF(F${q}="quad",H${q}^2*G${q},0))`);
+            R.cell(q, 10, null, 9, `=E${q}+D${q}*I${q}`);
+            R.cell(q, 11, `${cp.grade} [${cp.refs.join(', ')}]`, 4);
+            R.cell(q, 12, cp.basis || '', 4);
+            q += 1;
+          });
+          R.cell(q, 1, `Subtotal ${d.tag}`, 12);
+          R.cell(q, 10, null, 13, d.comps.length ? `=SUM(J${c0}:J${q - 1})` : '=0');
+          subs.push(`J${q}`);
+          q += 1;
+        });
+        R.rowH.set(q, 30);
+        R.cell(q, 1, 'Model: quad → factor = (I_op/I_n)² × pole scale; vsd → 0.25 + 0.75·I_op/I_n; fixed / scr → 0. Heat = P_fixed + P_n × factor.', 15); R.merge(q, 1, RC);
+        q += 1;
+        R.cell(q, 1, `Total ${c.id}`, 12);
+        R.cell(q, 10, null, 13, subs.length ? `=${subs.join('+')}` : '=0');
+        resultCell[c.id] = `J${q}`;
+        q += 2;
+      } else if (c.kind === 'aux') {
+        entryHead(c);
+        header(['Item', 'Heat (W)', null, null, null, null, null, null, null, null, null, 'Basis']);
+        const s0 = q;
+        R.cell(q, 1, 'Panel auxiliaries allowance (metering, control supplies, lighting)', 4); R.cell(q, 2, r1(W.auxCfgW, 3), 7); R.cell(q, 12, 'Design allowance (C)', 4);
+        q += 1;
+        W.spacers.forEach((sp) => {
+          R.cell(q, 1, `${sp.tag} — ${sp.desc}`, 4); R.cell(q, 2, r1(sp.W, 3), 7); R.cell(q, 12, 'Compartment allowance (C)', 4);
+          q += 1;
+        });
+        R.cell(q, 1, `Total ${c.id}`, 12);
+        R.cell(q, 2, null, 13, `=SUM(B${s0}:B${q - 1})`);
+        resultCell[c.id] = `B${q}`;
+        q += 2;
+      }
+    });
+    // total heat
+    const heatLines = m.lines.filter((l) => l.w >= 0.05 || l.key === 'hbb');
+    {
+      const c = calcById.get(m.ids.total);
+      entryHead(c);
+      R.cell(q, 1, 'P_swgr (W)', 12);
+      R.cell(q, 2, null, 13, `=${heatLines.map((l) => resultCell[l.calc]).join('+')}`);
+      R.cell(q, 3, `= ${heatLines.map((l) => l.calc).join(' + ')}`, 4); R.merge(q, 3, RC);
+      resultCell[c.id] = `B${q}`;
+      q += 2;
+      const ce = calcById.get(m.ids.ev);
+      entryHead(ce);
+      R.cell(q, 1, 'Values (from the app)', 5);
+      R.cell(q, 2, `${ce.subst}  →  ${ce.result}`, 4); R.merge(q, 2, RC);
+      q += 2;
+    }
+    const coolStart = q; // cooling entries appended after sheet 1 is laid out
+
+    // ---------------- Sheet 1 ----------------
+    const S = mkSheet();
+    const maxCol = 7;
+    S.rowH.set(1, 28);
+    S.cell(1, 1, `${meta.projectName || 'LV Switchboard'} — SWITCHROOM COOLING ESTIMATE`, 1); S.merge(1, 1, maxCol);
+    S.rowH.set(2, 44);
+    S.cell(2, 1, `Project ${meta.projectNumber || '—'} · Scenario: ${m.scenarioLabel} · Screening estimate: is natural ventilation enough, and if not, what cooling and how much. Blue cells are inputs. Every calculated value has a calculation number (Calc column): its equation, values and live formula are on the ${RS} sheet. Heat figures come from that sheet.`, 15); S.merge(2, 1, maxCol);
+
     let r = 4;
-    cell(r, 1, '1. HEAT GENERATED BY THE SWITCHGEAR (BS EN IEC 61439-1 cl. 10.10, PD IEC TR 60890)', 2); merge(r, 1, maxCol);
+    S.cell(r, 1, '1. HEAT GENERATED BY THE SWITCHGEAR (BS EN IEC 61439-1 cl. 10.10, PD IEC TR 60890)', 2); S.merge(r, 1, maxCol);
     r += 1;
-    rowH.set(r, 22);
-    ['Heat source', 'How it is calculated', 'Heat (W)', 'Share', 'Evidence', 'Refs'].forEach((h, i) => cell(r, i + 1, h, 3));
+    S.rowH.set(r, 22);
+    ['Heat source', 'How it is calculated', 'Heat (W)', 'Share', 'Evidence', 'Refs', 'Calc'].forEach((h, i) => S.cell(r, i + 1, h, 3));
     r += 1;
     const hStart = r;
-    const lines = m.lines.filter((l) => l.w >= 0.05 || l.key === 'hbb');
-    lines.forEach((l) => {
-      rowH.set(r, l.method.length > 70 ? 30 : 19);
-      cell(r, 1, l.name, 5);
-      cell(r, 2, l.method, 4);
-      cell(r, 3, r1(l.w, 1), 7);
-      cell(r, 4, null, 9, `=IF($C$TOT>0,C${r}/$C$TOT,0)`);
-      cell(r, 5, l.evidence, 4);
-      cell(r, 6, l.refs.join(', '), 4);
+    const rTot = hStart + heatLines.length;
+    heatLines.forEach((l) => {
+      S.rowH.set(r, l.method.length > 70 ? 30 : 19);
+      S.cell(r, 1, l.name, 5);
+      S.cell(r, 2, l.method, 4);
+      S.cell(r, 3, null, 9, `=${X(resultCell[l.calc])}`);
+      S.cell(r, 4, null, 9, `=IF($C$${rTot}>0,C${r}/$C$${rTot},0)`);
+      S.cell(r, 5, l.evidence, 4);
+      S.cell(r, 6, l.refs.join(', '), 4);
+      S.cell(r, 7, l.calc, 5);
       r += 1;
     });
-    const hEnd = r - 1;
-    const rTot = r;
-    rowH.set(rTot, 22);
-    cell(rTot, 1, 'TOTAL SWITCHGEAR HEAT OUTPUT (W)', 12); merge(rTot, 1, 2);
-    cell(rTot, 3, null, 13, `=SUM(C${hStart}:C${hEnd})`);
-    cell(rTot, 4, null, 14, `=C${rTot}/1000`);
-    merge(rTot, 4, 5);
-    r += 1;
-    // patch share formulas with the total row
-    for (let rr = hStart; rr <= hEnd; rr++) {
-      const c = rows.get(rr).find((x) => x.c === 4);
-      c.f = c.f.replace(/\$C\$TOT/g, `$C$${rTot}`);
-      c.s = 9;
-    }
+    S.rowH.set(rTot, 22);
+    S.cell(rTot, 1, 'TOTAL SWITCHGEAR HEAT OUTPUT (W)', 12); S.merge(rTot, 1, 2);
+    S.cell(rTot, 3, null, 13, `=SUM(C${hStart}:C${rTot - 1})`);
+    S.cell(rTot, 4, null, 14, `=C${rTot}/1000`); S.merge(rTot, 4, 6);
+    S.cell(rTot, 7, m.ids.total, 12);
+    r = rTot + 1;
     const evTot = Object.values(m.evidence).reduce((a, b) => a + b, 0) || 1;
     const pc = (k) => Math.round((m.evidence[k] / evTot) * 100);
-    rowH.set(r, 32);
-    cell(r, 1, `Evidence by watts: ${pc('A')}% manufacturer datasheet (A) · ${pc('Calculated')}% calculated from conductor size and standard resistivity · ${pc('B')}% typical values for the product class (B) · ${pc('C')}% allowances (C). Treat the total as about ±20% until B and C items are replaced with the chosen products' declared losses. Resistive parts scale with (I_op/I_n)².`, 15);
-    merge(r, 1, maxCol);
+    S.rowH.set(r, 32);
+    S.cell(r, 1, `Evidence by watts (${m.ids.ev}): ${pc('A')}% manufacturer datasheet (A) · ${pc('Calculated')}% calculated from conductor size and standard resistivity · ${pc('B')}% typical values for the product class (B) · ${pc('C')}% allowances (C). Treat the total as about ±20% until B and C items are replaced with the chosen products' declared losses.`, 15);
+    S.merge(r, 1, maxCol);
     r += 2;
 
-    // 2. Inputs
-    cell(r, 1, '2. ROOM & DESIGN INPUTS', 2); merge(r, 1, maxCol);
+    S.cell(r, 1, '2. ROOM & DESIGN INPUTS', 2); S.merge(r, 1, maxCol);
     r += 1;
-    ['Input', 'Note', 'Value', 'Unit', '', ''].forEach((h, i) => { if (h) cell(r, i + 1, h, 3); });
+    ['Input', 'Note', 'Value', 'Unit'].forEach((h, i) => S.cell(r, i + 1, h, 3));
     r += 1;
-    const inp = {};
+    const I = {};
     const addIn = (key, label, note, val, unit, st) => {
-      inp[key] = `C${r}`;
-      cell(r, 1, label, 5); cell(r, 2, note, 4);
-      if (typeof val === 'string' && val.startsWith('=')) cell(r, 3, null, st || 9, val);
-      else cell(r, 3, val, st || 7);
-      cell(r, 4, unit, 4);
+      I[key] = `C${r}`;
+      S.cell(r, 1, label, 5); S.cell(r, 2, note, 4);
+      if (typeof val === 'string' && val.startsWith('=')) S.cell(r, 3, null, st || 9, val);
+      else S.cell(r, 3, val, st || 7);
+      S.cell(r, 4, unit, 4);
       r += 1;
     };
-    addIn('swg', 'Switchgear heat used for the room', rv.useOverride ? 'Override value set in the app' : 'From section 1', rv.useOverride ? r1(rv.baseSwgKW, 3) : `=C${rTot}/1000`, 'kW', rv.useOverride ? 7 : 10);
+    addIn('swg', 'Switchgear heat used for the room', rv.useOverride ? 'Override value set in the app' : `From section 1 (${m.ids.total})`, rv.useOverride ? r1(rv.baseSwgKW, 3) : `=C${rTot}/1000`, 'kW', rv.useOverride ? 7 : 10);
     addIn('margin', 'Design / future margin on switchgear heat', 'Applied to switchgear heat only', r1(m.margin, 1), '%');
     addIn('other', 'Other room heat (transformers, UPS, lighting, other boards)', 'Enter if present', r1(rv.otherHeatKW + rv.auxEquipKW, 3), 'kW');
     addIn('L', 'Room length', '', r1(rv.L, 2), 'm');
@@ -2287,75 +2474,106 @@ window.SGXlsxExport = (function () {
     addIn('cd', 'Louvre discharge coefficient C_d', '0.6 typical (CIBSE AM10)', r1(rv.cd, 2), '—');
     r += 1;
 
-    // 3. Calculation
-    cell(r, 1, '3. COOLING CALCULATION', 2); merge(r, 1, maxCol);
+    S.cell(r, 1, '3. COOLING CALCULATION', 2); S.merge(r, 1, maxCol);
     r += 1;
-    ['Step', 'Formula', 'Result', 'Unit', 'Reference', ''].forEach((h, i) => { if (h) cell(r, i + 1, h, 3); });
+    ['Step', 'Formula', 'Result', 'Unit', 'Reference', '', 'Calc'].forEach((h, i) => { if (h) S.cell(r, i + 1, h, 3); });
     r += 1;
     const k = {};
-    const addCalc = (key, label, formulaText, form, unit, ref, st) => {
+    const addCalc = (key, label, formulaText, form, unit, ref, st, calcId) => {
       k[key] = `C${r}`;
-      cell(r, 1, label, 5); cell(r, 2, formulaText, 4);
-      cell(r, 3, null, st || 9, form);
-      cell(r, 4, unit, 4); cell(r, 5, ref || '', 4);
+      S.cell(r, 1, label, 5); S.cell(r, 2, formulaText, 4);
+      S.cell(r, 3, null, st || 9, form);
+      S.cell(r, 4, unit, 4); S.cell(r, 5, ref || '', 4);
+      if (calcId) S.cell(r, 7, calcId, 5);
       r += 1;
     };
-    const I = inp;
-    addCalc('Q', 'Room design heat load Q', 'Q = P_swgr × (1 + margin) + other heat', `=${I.swg}*(1+${I.margin}/100)+${I.other}`, 'kW', '', 14);
-    addCalc('dT', 'Allowed temperature rise ΔT', 'ΔT = T_room,max − T_outside', `=${I.tMax}-${I.tOut}`, 'K', 'BS 5925 (S11)', 8);
-    addCalc('rho', 'Air density ρ at mean temperature', 'ρ = 353 / T_mean (K)', `=353/(((${I.tOut}+MAX(${I.tOut}+1,${I.tMax}))/2)+273.15)`, 'kg/m³', 'S11', 10);
-    addCalc('rcp', 'ρ·c_p', 'c_p = 1.005 kJ/kg·K', `=${k.rho}*1.005`, 'kJ/m³·K', 'S11', 10);
-    addCalc('V', 'Air needed to remove Q', 'V = Q / (ρ·c_p·ΔT)', `=IF(${k.dT}>0.5,${k.Q}/(${k.rcp}*${k.dT}),0)`, 'm³/s', 'S11', 10);
-    addCalc('Vls', 'Air needed', '× 1000', `=${k.V}*1000`, 'L/s', '', 11);
-    addCalc('Vh', 'Air needed', '× 3600', `=${k.V}*3600`, 'm³/h', '', 11);
-    addCalc('vol', 'Room volume', 'L × W × H', `=${I.L}*${I.W}*${I.H}`, 'm³', '', 8);
-    addCalc('ach', 'Air change rate', 'ACH = V (m³/h) / volume', `=IF(${k.vol}>0,${k.Vh}/${k.vol},0)`, '/h', '', 8);
+    const id = m.ids;
+    addCalc('Q', 'Room design heat load Q', 'Q = P_swgr × (1 + margin) + other heat', `=${I.swg}*(1+${I.margin}/100)+${I.other}`, 'kW', '', 14, id.Q);
+    addCalc('dT', 'Allowed temperature rise ΔT', 'ΔT = T_room,max − T_outside', `=${I.tMax}-${I.tOut}`, 'K', 'BS 5925 (S11)', 8, id.dT);
+    addCalc('rho', 'Air density ρ at mean temperature', 'ρ = 353 / T_mean (K)', `=353/(((${I.tOut}+MAX(${I.tOut}+1,${I.tMax}))/2)+273.15)`, 'kg/m³', 'S11', 10, id.rho);
+    addCalc('rcp', 'ρ·c_p', 'c_p = 1.005 kJ/kg·K', `=${k.rho}*1.005`, 'kJ/m³·K', 'S11', 10, id.rho);
+    addCalc('V', 'Air needed to remove Q', 'V = Q / (ρ·c_p·ΔT)', `=IF(${k.dT}>0.5,${k.Q}/(${k.rcp}*${k.dT}),0)`, 'm³/s', 'S11', 10, id.V);
+    addCalc('Vls', 'Air needed', '× 1000', `=${k.V}*1000`, 'L/s', '', 11, id.V);
+    addCalc('Vh', 'Air needed', '× 3600', `=${k.V}*3600`, 'm³/h', '', 11, id.V);
+    addCalc('vol', 'Room volume', 'L × W × H', `=${I.L}*${I.W}*${I.H}`, 'm³', '', 8, id.ach);
+    addCalc('ach', 'Air change rate', 'ACH = V (m³/h) / volume', `=IF(${k.vol}>0,${k.Vh}/${k.vol},0)`, '/h', '', 8, id.ach);
     const sq = `SQRT(2*9.81*${I.h}*${k.dT}/(${I.tOut}+273.15))`;
-    addCalc('Vn', 'Natural (stack) ventilation flow', 'V_nat = C_d × (A/√2) × √(2·g·h·ΔT/T_out)', `=IF(${k.dT}>0.5,${I.cd}*(${I.A}/SQRT(2))*${sq},0)`, 'm³/s', 'CIBSE AM10 (S12), BS 5925', 10);
-    addCalc('Vnh', 'Natural ventilation flow', '× 3600', `=${k.Vn}*3600`, 'm³/h', '', 11);
-    addCalc('Pn', 'Natural ventilation cooling capacity', 'V_nat × ρ·c_p × ΔT', `=${k.Vn}*${k.rcp}*${k.dT}`, 'kW', '', 9);
-    addCalc('Areq', 'Louvre area for natural ventilation alone', 'A = V·√2 / (C_d·√(2·g·h·ΔT/T_out)), each', `=IF(${k.dT}>0.5,${k.V}*SQRT(2)/(${I.cd}*${sq}),0)`, 'm²', 'S12', 9);
-    addCalc('Tn', 'Room temperature on natural ventilation', 'T = T_out + (Q/K)^(2/3), K = C_d·(A/√2)·ρc_p·√(2gh/T_out)', `=${I.tOut}+IF(${k.Q}>0,(${k.Q}/(${I.cd}*(${I.A}/SQRT(2))*${k.rcp}*SQRT(2*9.81*${I.h}/(${I.tOut}+273.15))))^(2/3),0)`, '°C', 'S12', 8);
+    addCalc('Vn', 'Natural (stack) ventilation flow', 'V_nat = C_d × (A/√2) × √(2·g·h·ΔT/T_out)', `=IF(${k.dT}>0.5,${I.cd}*(${I.A}/SQRT(2))*${sq},0)`, 'm³/s', 'CIBSE AM10 (S12), BS 5925', 10, id.nat);
+    addCalc('Vnh', 'Natural ventilation flow', '× 3600', `=${k.Vn}*3600`, 'm³/h', '', 11, id.nat);
+    addCalc('Pn', 'Natural ventilation cooling capacity', 'V_nat × ρ·c_p × ΔT', `=${k.Vn}*${k.rcp}*${k.dT}`, 'kW', '', 9, id.nat);
+    addCalc('Areq', 'Louvre area for natural ventilation alone', 'A = V·√2 / (C_d·√(2·g·h·ΔT/T_out)), each', `=IF(${k.dT}>0.5,${k.V}*SQRT(2)/(${I.cd}*${sq}),0)`, 'm²', 'S12', 9, id.area);
+    addCalc('K', 'Natural ventilation constant K', 'K = C_d·(A/√2)·ρc_p·√(2gh/T_out)', `=${I.cd}*(${I.A}/SQRT(2))*${k.rcp}*SQRT(2*9.81*${I.h}/(${I.tOut}+273.15))`, 'kW/K^1.5', 'S12', 22, id.tNat);
+    addCalc('Tn', 'Room temperature on natural ventilation', 'T = T_out + (Q/K)^(2/3)', `=${I.tOut}+IF(AND(${k.Q}>0,${k.K}>0),(${k.Q}/${k.K})^(2/3),0)`, '°C', 'S12', 8, id.tNat);
     r += 1;
 
-    // 4. Result
-    cell(r, 1, '4. RESULT', 2); merge(r, 1, maxCol);
+    S.cell(r, 1, '4. RESULT', 2); S.merge(r, 1, maxCol);
     r += 1;
     const vRow = r;
-    rowH.set(r, 26);
-    cell(r, 1, 'Cooling type needed', 12);
-    cell(r, 2, null, 16, `=IF(${k.dT}<=2,"ACTIVE COOLING (air conditioning) REQUIRED",IF(AND(${k.Vnh}>=${k.Vh},${k.ach}<=6),"NATURAL VENTILATION SUFFICIENT",IF(AND(${k.ach}<=20,${k.dT}>=5),"MECHANICAL VENTILATION (fans) REQUIRED","ACTIVE COOLING (air conditioning) RECOMMENDED")))`);
-    merge(r, 2, maxCol);
+    S.rowH.set(r, 26);
+    S.cell(r, 1, 'Cooling type needed', 12);
+    S.cell(r, 2, null, 16, `=IF(${k.dT}<=2,"ACTIVE COOLING (air conditioning) REQUIRED",IF(AND(${k.Vnh}>=${k.Vh},${k.ach}<=6),"NATURAL VENTILATION SUFFICIENT",IF(AND(${k.ach}<=20,${k.dT}>=5),"MECHANICAL VENTILATION (fans) REQUIRED","ACTIVE COOLING (air conditioning) RECOMMENDED")))`);
+    S.merge(r, 2, maxCol - 1);
+    S.cell(r, maxCol, id.verdict, 5);
     r += 1;
-    rowH.set(r, 26);
-    cell(r, 1, 'How much', 12);
-    cell(r, 2, null, 16, `=IF(LEFT(B${vRow},7)="NATURAL","Louvres of at least "&TEXT(${k.Areq},"0.00")&" m² free area each, low inlet and high outlet",IF(LEFT(B${vRow},10)="MECHANICAL","Duty/standby fans of about "&TEXT(${k.Vls},"0")&" L/s ("&TEXT(${k.Vh},"0")&" m³/h) with make-up air louvres — or enlarge louvres to "&TEXT(${k.Areq},"0.00")&" m² each","Active cooling of at least "&TEXT(${k.Q},"0.0")&" kW sensible ("&TEXT(${k.Q}*3412,"0")&" BTU/h), duty/standby"))`);
-    merge(r, 2, maxCol);
+    S.rowH.set(r, 26);
+    S.cell(r, 1, 'How much', 12);
+    S.cell(r, 2, null, 16, `=IF(LEFT(B${vRow},7)="NATURAL","Louvres of at least "&TEXT(${k.Areq},"0.00")&" m² free area each, low inlet and high outlet",IF(LEFT(B${vRow},10)="MECHANICAL","Duty/standby fans of about "&TEXT(${k.Vls},"0")&" L/s ("&TEXT(${k.Vh},"0")&" m³/h) with make-up air louvres — or enlarge louvres to "&TEXT(${k.Areq},"0.00")&" m² each","Active cooling of at least "&TEXT(${k.Q},"0.0")&" kW sensible ("&TEXT(${k.Q}*3412,"0")&" BTU/h), duty/standby"))`);
+    S.merge(r, 2, maxCol);
     r += 1;
-    rowH.set(r, 32);
-    cell(r, 1, 'Decision rule: natural if V_nat ≥ V and ACH ≤ 6; mechanical if ACH ≤ 20 and ΔT ≥ 5 K; otherwise active cooling for the full design load. Not included: solar and fabric gains, and other equipment unless entered as other room heat.', 15);
-    merge(r, 1, maxCol);
+    S.rowH.set(r, 32);
+    S.cell(r, 1, 'Decision rule: natural if V_nat ≥ V and ACH ≤ 6; mechanical if ACH ≤ 20 and ΔT ≥ 5 K; otherwise active cooling for the full design load. Not included: solar and fabric gains, and other equipment unless entered as other room heat.', 15);
+    S.merge(r, 1, maxCol);
     r += 2;
 
-    // 5. References
-    cell(r, 1, '5. REFERENCES', 2); merge(r, 1, maxCol);
+    S.cell(r, 1, '5. REFERENCES', 2); S.merge(r, 1, maxCol);
     r += 1;
-    ['Ref', 'Document', 'Link', '', '', ''].forEach((h, i) => { if (h) cell(r, i + 1, h, 3); });
-    merge(r, 3, maxCol);
+    ['Ref', 'Document', 'Link'].forEach((h, i) => S.cell(r, i + 1, h, 3));
+    S.merge(r, 3, maxCol);
     r += 1;
-    m.refIds.filter((id) => REFS[id]).forEach((id) => {
-      const x = REFS[id];
-      rowH.set(r, 30);
-      cell(r, 1, id, 5);
-      cell(r, 2, `${x.code} — ${x.title}`, 4);
-      cell(r, 3, x.url, 4); merge(r, 3, maxCol);
+    m.refIds.filter((x) => REFS[x]).forEach((x) => {
+      const ref = REFS[x];
+      S.rowH.set(r, 42);
+      S.cell(r, 1, x, 5);
+      S.cell(r, 2, `${ref.code} — ${ref.title}`, 4);
+      S.cell(r, 3, ref.url, 4); S.merge(r, 3, maxCol);
       r += 1;
     });
-    rowH.set(r, 30);
-    cell(r, 1, 'Evidence grades: A manufacturer datasheet for the named product · B typical value for the product class · C design allowance or assumption. Full component-by-component working is in the Calc Statement export.', 15);
-    merge(r, 1, maxCol);
+    S.rowH.set(r, 30);
+    S.cell(r, 1, `Evidence grades: A manufacturer datasheet for the named product · B typical value for the product class · C design allowance or assumption. Calculation register: see the ${RS} sheet.`, 15);
+    S.merge(r, 1, maxCol);
 
-    const sheetXml = makeSheetXml(rows, [44, 60, 14, 10, 22, 16], merges, rowH);
+    // ---------------- Sheet 2: register, cooling part (live, from sheet 1) ----------------
+    const C1 = (ref) => `'Cooling_Estimate'!${ref}`;
+    const T = (ref, fmt) => `TEXT(${C1(ref)},"${fmt}")`;
+    q = coolStart;
+    const coolVals = {
+      Q: [`${T(I.swg, '0.000')}&" × (1 + "&${T(I.margin, '0.0')}&"/100) + "&${T(I.other, '0.000')}`, k.Q, 'kW'],
+      dT: [`${T(I.tMax, '0.0')}&" − "&${T(I.tOut, '0.0')}`, k.dT, 'K'],
+      rho: [`"ρ = 353 / (("&${T(I.tOut, '0.0')}&" + MAX("&${T(I.tOut, '0.0')}&" + 1, "&${T(I.tMax, '0.0')}&"))/2 + 273.15) = "&${T(k.rho, '0.0000')}&" kg/m³; × 1.005"`, k.rcp, 'kJ/m³·K'],
+      V: [`${T(k.Q, '0.000')}&" / ("&${T(k.rcp, '0.0000')}&" × "&${T(k.dT, '0.0')}&") = "&${T(k.V, '0.0000')}&" m³/s = "&${T(k.Vls, '0')}&" L/s"`, k.Vh, 'm³/h'],
+      ach: [`${T(k.Vh, '0.0')}&" / ("&${T(I.L, '0.00')}&" × "&${T(I.W, '0.00')}&" × "&${T(I.H, '0.00')}&" = "&${T(k.vol, '0.0')}&" m³)"`, k.ach, 'per hour'],
+      nat: [`${T(I.cd, '0.00')}&" × ("&${T(I.A, '0.000')}&"/√2) × √(2 × 9.81 × "&${T(I.h, '0.00')}&" × "&${T(k.dT, '0.0')}&" / ("&${T(I.tOut, '0.0')}&" + 273.15)) = "&${T(k.Vnh, '0')}&" m³/h; capacity × ρc_p × ΔT"`, k.Pn, 'kW'],
+      area: [`${T(k.V, '0.0000')}&" × 1.4142 / ("&${T(I.cd, '0.00')}&" × √(2 × 9.81 × "&${T(I.h, '0.00')}&" × "&${T(k.dT, '0.0')}&" / ("&${T(I.tOut, '0.0')}&" + 273.15)))"`, k.Areq, 'm²'],
+      tNat: [`"K = "&${T(k.K, '0.0000')}&"; T = "&${T(I.tOut, '0.0')}&" + ("&${T(k.Q, '0.000')}&" / "&${T(k.K, '0.0000')}&")^(2/3)"`, k.Tn, '°C'],
+      verdict: [`"ΔT "&${T(k.dT, '0.0')}&" K; V_nat "&${T(k.Vnh, '0')}&" vs V "&${T(k.Vh, '0')}&" m³/h; ACH "&${T(k.ach, '0.00')}`, null, ''],
+    };
+    m.calcs.filter((c) => c.kind === 'room').forEach((c) => {
+      entryHead(c);
+      const [txt, cellRef, unit] = coolVals[c.key];
+      R.rowH.set(q, 30);
+      R.cell(q, 1, 'Values (live from Cooling_Estimate)', 5);
+      R.cell(q, 2, null, 4, `=${txt}`); R.merge(q, 2, 9);
+      if (cellRef) R.cell(q, 10, null, c.key === 'Q' ? 14 : 22, `=${C1(cellRef)}`);
+      else R.cell(q, 10, null, 5, `=${C1(`B${vRow}`)}`);
+      if (!cellRef) R.merge(q, 10, RC);
+      else R.cell(q, 11, unit, 4);
+      q += 2;
+    });
+
+    // Print each sheet one page wide.
+    const fitWide = (xml) => xml.replace('<sheetViews>', '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews>');
+    const sheet1 = fitWide(makeSheetXml(S.rows, [44, 60, 14, 10, 22, 16, 8], S.merges, S.rowH));
+    const sheet2 = fitWide(makeSheetXml(R.rows, [46, 12, 12, 13, 11, 13, 12, 12, 12, 12, 13, 48], R.merges, R.rowH));
     const enc = new TextEncoder();
     const mkEntry = (name, str) => {
       const data = enc.encode(str);
@@ -2368,6 +2586,7 @@ window.SGXlsxExport = (function () {
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
 </Types>`;
     const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -2375,21 +2594,23 @@ window.SGXlsxExport = (function () {
 </Relationships>`;
     const wb = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="${NS_MAIN}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets><sheet name="Cooling_Estimate" sheetId="1" r:id="rId1"/></sheets>
+  <sheets><sheet name="Cooling_Estimate" sheetId="1" r:id="rId1"/><sheet name="${RS}" sheetId="2" r:id="rId3"/></sheets>
   <calcPr calcId="191029" fullCalcOnLoad="1"/>
 </workbook>`;
     const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
 </Relationships>`;
     return buildZip([
       mkEntry('[Content_Types].xml', ct),
       mkEntry('_rels/.rels', rootRels),
       mkEntry('xl/workbook.xml', wb),
       mkEntry('xl/_rels/workbook.xml.rels', wbRels),
-      mkEntry('xl/styles.xml', buildSimplifiedStylesXml()),
-      mkEntry('xl/worksheets/sheet1.xml', sheetXml),
+      mkEntry('xl/styles.xml', buildCoolingStylesXml()),
+      mkEntry('xl/worksheets/sheet1.xml', sheet1),
+      mkEntry('xl/worksheets/sheet2.xml', sheet2),
     ]);
   }
 

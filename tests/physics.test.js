@@ -216,4 +216,29 @@ test('Cooling estimate: groups add up to the app total; Excel export builds', ()
   assert.ok(bytes.length > 2000);
 });
 
+
+test('Cooling estimate register: every figure has an entry and rows reproduce their result', () => {
+  const pr = S.createDefaultProject();
+  S.ensureExtras(pr);
+  const m = window.SGCoolingEstimate.buildModel(pr, 'normal');
+  const ids = new Set(m.calcs.map((c) => c.id));
+  m.lines.forEach((l) => assert.ok(ids.has(l.calc), `${l.name} has a calc entry`));
+  ['total', 'ev', 'Q', 'dT', 'rho', 'V', 'ach', 'nat', 'area', 'tNat', 'verdict'].forEach((k) => assert.ok(ids.has(m.ids[k]), k));
+  m.calcs.forEach((c) => { assert.ok(c.eq && c.subst && c.result != null, `${c.id} complete`); });
+  const W = m.work;
+  W.hbbSegs.forEach((s) => near((s.n * s.I * s.I * s.rAc + s.neutralWPerM) * s.L + 3 * s.I * s.I * s.jointR, s.W, 1e-6));
+  W.vbbSecs.forEach((v) => near((v.n * v.I * v.I * v.rAc + v.neutralWPerM) * v.L, v.W, 1e-6));
+  W.links.filter((l) => !l.cable).forEach((l) => near(l.wPerM * l.L + l.jointN * l.I * l.I * l.jointR, l.W, 1e-6));
+  W.deviceGroups.forEach((g) => g.devices.forEach((d) => {
+    d.comps.forEach((c) => {
+      const r = c.In > 0 ? d.iOp / c.In : 0;
+      const fac = c.model === 'vsd' ? 0.25 + 0.75 * r : c.model === 'quad' ? r * r * c.poleScale : 0;
+      near(c.Pfix + c.Pn * fac, c.W, 1e-6, `${d.tag} ${c.name}`);
+    });
+  }));
+  const html = window.SGCoolingEstimate.buildBody(m);
+  m.calcs.forEach((c) => assert.ok(html.includes(`id="calc-${c.id}"`), `${c.id} printed`));
+  (html.match(/href="#calc-(C\d+)"/g) || []).forEach((h) => assert.ok(ids.has(h.slice(12, -1)), `link ${h} resolves`));
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

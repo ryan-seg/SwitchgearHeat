@@ -597,6 +597,7 @@ window.SGPhysics = (function () {
         // If switchFrameA is explicitly chosen on the tier (e.g. 250A Frame for a 125A fuse),
         // the compartment internal copper links / tails use that frame's copper cross-section!
         let takeoffLossW = 0;
+        let takeoffDetail = null;
         if (isActive && iOp > 0 && tier.role !== 'incomer' && tier.role !== 'bus_coupler' && tier.role !== 'spacer') {
           let linkBusSpec = tier.takeoffBusbar || null;
           if (!linkBusSpec && tier.switchFrameA && window.SGCatalog && window.SGCatalog.getSwitchFrameSpec) {
@@ -616,10 +617,13 @@ window.SGPhysics = (function () {
             const tailLoss = 2 * iOp * iOp * takeoffRes.rAcT * takeoffTailM;
             const jointLoss = 2 * iOp * iOp * jointR_ohm; // 2-wire L+N (1P or 2P DP) joints
             takeoffLossW = tailLoss + jointLoss;
+            takeoffDetail = { type: 'tail', currentA: iOp, lengthM: takeoffTailM, rAcT: takeoffRes.rAcT, areaMm2: takeoffRes.areaMm2, conductors: 2, wPerM: 2 * iOp * iOp * takeoffRes.rAcT, conductorW: tailLoss, jointSets: 1, jointConductors: 2, jointR: jointR_ohm, jointW: jointLoss };
           } else {
-            const tailLoss = calcBusbarLossPerMetre(takeoffRes, iOp, poles, neutralRatio).wPerMTotal * takeoffTailM;
+            const lpm = calcBusbarLossPerMetre(takeoffRes, iOp, poles, neutralRatio);
+            const tailLoss = lpm.wPerMTotal * takeoffTailM;
             const jointLoss = 3 * iOp * iOp * jointR_ohm; // 1 joint set (3 phases) at dropper tap-off
             takeoffLossW = tailLoss + jointLoss;
+            takeoffDetail = { type: 'tail', currentA: iOp, lengthM: takeoffTailM, rAcT: takeoffRes.rAcT, areaMm2: takeoffRes.areaMm2, conductors: 3, wPerM: lpm.wPerMTotal, wPerMNeutral: lpm.wPerMNeutral, conductorW: tailLoss, jointSets: 1, jointConductors: 3, jointR: jointR_ohm, jointW: jointLoss };
           }
         }
 
@@ -640,6 +644,7 @@ window.SGPhysics = (function () {
           iOp,
           deviceLoss,
           takeoffLossW,
+          takeoffDetail,
           cableLoss,
           currentDetail,
         };
@@ -779,6 +784,7 @@ window.SGPhysics = (function () {
           const riserLoss = calcBusbarLossPerMetre(hbbRes, perIncomerA, poles, neutralRatio).wPerMTotal * riserLenM;
           const jointLoss = 3 * perIncomerA * perIncomerA * jointR_ohm * 2; // breaker terminals + HBB tee
           tierRes.takeoffLossW = riserLoss + jointLoss;
+          tierRes.takeoffDetail = { type: 'riser', currentA: perIncomerA, lengthM: riserLenM, rAcT: hbbRes.rAcT, areaMm2: hbbRes.areaMm2, conductors: 3, wPerM: riserLoss / riserLenM, conductorW: riserLoss, jointSets: 2, jointConductors: 3, jointR: jointR_ohm, jointW: jointLoss };
         });
       }
 
@@ -799,6 +805,7 @@ window.SGPhysics = (function () {
             couplerTier.isActive = true;
             couplerTier.deviceLoss = calcDeviceLoss(couplerTier.tier, cCurrent, voltageV, true);
             couplerTier.takeoffLossW = 3 * cCurrent * cCurrent * jointR_ohm * 2;
+            couplerTier.takeoffDetail = { type: 'coupler', currentA: cCurrent, lengthM: 0, rAcT: 0, conductors: 3, wPerM: 0, conductorW: 0, jointSets: 2, jointConductors: 3, jointR: jointR_ohm, jointW: couplerTier.takeoffLossW };
           } else {
             couplerTier.iOp = 0;
             couplerTier.isActive = false;
