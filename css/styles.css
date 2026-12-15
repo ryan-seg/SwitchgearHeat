@@ -2424,3 +2424,40 @@ input[type="number"] {
     display: none;
   }
 }
+
+/* ---------- Project / Export drop-down menus ---------- */
+.menu-wrap { position: relative; display: inline-block; }
+.drop-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 1200;
+  background: var(--bg-1); border: 1px solid var(--border-strong); border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); padding: 6px; min-width: 260px;
+}
+.drop-menu[hidden] { display: none; }
+.drop-item {
+  display: block; width: 100%; text-align: left; background: transparent; border: 0; color: var(--text-0);
+  padding: 7px 9px; border-radius: 6px; cursor: pointer; font-family: inherit;
+}
+.drop-item:hover, .drop-item:focus-visible { background: var(--bg-3); outline: none; }
+.drop-item b { display: block; font-size: 12.5px; }
+.drop-item span { display: block; font-size: 11px; color: var(--text-2); margin-top: 1px; }
+.export-menu { width: min(520px, 92vw); max-height: 80vh; overflow-y: auto; }
+.exp-hint { font-size: 11px; color: var(--text-1); padding: 6px 8px 8px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.exp-row { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 6px; }
+.exp-row:hover { background: var(--bg-2); }
+.exp-text { flex: 1; min-width: 0; }
+.exp-text b { display: block; font-size: 12.5px; color: var(--text-0); }
+.exp-text span { display: block; font-size: 11px; color: var(--text-2); margin-top: 2px; line-height: 1.35; }
+.exp-fmts { display: flex; gap: 5px; flex-shrink: 0; }
+.exp-fmt {
+  min-width: 52px; padding: 5px 8px; border-radius: 5px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  font-family: inherit; background: var(--bg-3); color: var(--text-0); border: 1px solid var(--border-strong);
+}
+.exp-fmt:hover, .exp-fmt:focus-visible { border-color: var(--accent); background: var(--accent-dim); outline: none; }
+.exp-more { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; }
+.exp-more summary { cursor: pointer; font-size: 11.5px; color: var(--text-2); padding: 6px 8px; }
+.exp-more[open] summary { color: var(--text-1); }
+@media (max-width: 900px) {
+  .menu-wrap { display: block; width: 100%; }
+  .menu-wrap > .btn { width: 100%; }
+  .drop-menu { position: static; width: 100%; margin-top: 6px; box-shadow: none; }
+}

@@ -3204,7 +3204,7 @@
         try {
           window.SGXlsxExport.exportCoolingEstimateExcel(project, project.activeScenario);
           const orig = bX.textContent;
-          bX.textContent = '✓ Exported';
+          bX.textContent = '✓';
           setTimeout(() => (bX.textContent = orig), 2000);
         } catch (err) {
           console.error(err);
@@ -3217,10 +3217,10 @@
   async function triggerExcelWorkbookExport(btnEl) {
     const orig = btnEl ? btnEl.textContent : '';
     try {
-      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳ Building .xlsx…'; }
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '⏳'; }
       await window.SGXlsxExport.exportExcelWorkbook(project);
       if (btnEl) {
-        btnEl.textContent = '✓ Excel Exported!';
+        btnEl.textContent = '✓';
         setTimeout(() => { btnEl.textContent = orig; btnEl.disabled = false; }, 2200);
       }
     } catch (err) {
@@ -3413,18 +3413,12 @@
           <div class="toolbar-group">
             <button id="rep-btn-print" class="btn btn-sm btn-primary">🖨 Print / Save PDF</button>
             <button id="rep-btn-dl-word" class="btn btn-sm btn-primary" title="Download formatted Engineering Calculation Note (.doc for Microsoft Word) matching Section 6.1 / 6.2 / Appendix A">📝 Download Word (.doc)</button>
-            <button id="rep-btn-cooling-pdf" class="btn btn-sm btn-primary" title="Short Switchroom Cooling Estimate (PDF): heat by source, evidence, natural vs mechanical vs active cooling and how much">❄ Cooling Estimate (PDF)</button>
-            <button id="rep-btn-cooling-xlsx" class="btn btn-sm btn-primary" title="Short Switchroom Cooling Estimate as one-sheet Excel with live formulas">❄ Cooling Estimate (.xlsx)</button>
-            <button id="rep-btn-dl-xlsx" class="btn btn-sm btn-primary">📊 Download Excel (.xlsx)</button>
-            <button id="rep-btn-dl-basic-xlsx" class="btn btn-sm btn-primary" title="Export Basic Single-Sheet Vertical Excel: GA -> Busbars -> Devices (incl. Star-Delta & VSD breakdown) -> Room Cooling & References">📋 Basic Excel (.xlsx)</button>
-            <button id="rep-btn-dl-crude-xlsx" class="btn btn-sm btn-secondary" title="Export Crude (~500 W) Single-Sheet Excel: Busbar Power (HBB/VBB, no links) + Devices + Thermal Calcs rounded to nearest 500 W">⚡ Crude ~500W (.xlsx)</button>
-            <button id="rep-btn-dl-simple-xlsx" class="btn btn-sm btn-secondary" title="Export freely editable 3-sheet Simplified Audit Excel (GA + Kirchhoff Map, Busbar Breakdown, Devices/DOL/VSD Breakdown)">📑 Simplified Audit (.xlsx)</button>
             <button id="rep-btn-copy" class="btn btn-sm btn-secondary">📋 Copy ${rcfg.outputFormat === 'markdown' ? 'Markdown' : 'Text Summary'}</button>
             <button id="rep-btn-dl-html" class="btn btn-sm btn-secondary">⬇ Download HTML</button>
             <button id="rep-btn-dl-txt" class="btn btn-sm btn-secondary">⬇ Download .txt</button>
             <button id="rep-btn-dl-md" class="btn btn-sm btn-secondary">⬇ Download .md</button>
           </div>
-          <div class="toolbar-hint">Live WYSIWYG preview — prints 1:1 to ${rcfg.orientation.toUpperCase()} A4 PDF.</div>
+          <div class="toolbar-hint">Live preview of the Engineering Report — prints 1:1 to ${rcfg.orientation.toUpperCase()} A4 PDF. Cooling Estimate, Calculation Statement and spreadsheets: <b>⬇ Export</b> menu at the top.</div>
         </div>
         <div class="report-preview-scroll">${previewHtml}</div>
       </section>
@@ -3476,35 +3470,6 @@
       btn.textContent = '✓ Word Downloaded!';
       setTimeout(() => (btn.textContent = orig), 1800);
     });
-    document.getElementById('rep-btn-dl-xlsx').addEventListener('click', () => triggerExcelWorkbookExport(document.getElementById('rep-btn-dl-xlsx')));
-    bindCoolingButtons('rep-btn-cooling-pdf', 'rep-btn-cooling-xlsx');
-    const repBasicXlsx = document.getElementById('rep-btn-dl-basic-xlsx');
-    if (repBasicXlsx) {
-      repBasicXlsx.addEventListener('click', () => {
-        window.SGXlsxExport.exportBasicHeatCalcExcel(project);
-        const orig = repBasicXlsx.textContent;
-        repBasicXlsx.textContent = '✓ Basic Excel Exported!';
-        setTimeout(() => (repBasicXlsx.textContent = orig), 2000);
-      });
-    }
-    const repCrudeXlsx = document.getElementById('rep-btn-dl-crude-xlsx');
-    if (repCrudeXlsx) {
-      repCrudeXlsx.addEventListener('click', () => {
-        window.SGXlsxExport.exportCrude500WExcel(project);
-        const orig = repCrudeXlsx.textContent;
-        repCrudeXlsx.textContent = '✓ Crude Excel Exported!';
-        setTimeout(() => (repCrudeXlsx.textContent = orig), 2000);
-      });
-    }
-    const repSimpXlsx = document.getElementById('rep-btn-dl-simple-xlsx');
-    if (repSimpXlsx) {
-      repSimpXlsx.addEventListener('click', () => {
-        window.SGXlsxExport.exportSimplifiedAuditExcel(project);
-        const orig = repSimpXlsx.textContent;
-        repSimpXlsx.textContent = '✓ Audit Exported!';
-        setTimeout(() => (repSimpXlsx.textContent = orig), 2000);
-      });
-    }
     document.getElementById('rep-btn-copy').addEventListener('click', () => {
       const btn = document.getElementById('rep-btn-copy');
       const txt = window.SGReport.buildTextOrMarkdownReport(project, evalRes, allScenarios, rcfg.outputFormat === 'markdown');
@@ -4572,8 +4537,9 @@
         window.history.replaceState(null, '', `#data=${encodeURIComponent(b64)}`);
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(shareUrl).then(() => {
-            btn.textContent = '✓ Link Copied!';
-            setTimeout(() => (btn.textContent = 'Share Link'), 2000);
+            const orig = btn.innerHTML;
+            btn.innerHTML = '<b>✓ Link copied</b><span>Paste it anywhere to share this switchboard</span>';
+            setTimeout(() => (btn.innerHTML = orig), 2000);
           });
         } else {
           prompt('Copy shareable URL:', shareUrl);
@@ -4592,7 +4558,7 @@
         try {
           window.SGXlsxExport.exportBasicHeatCalcExcel(project);
           const orig = btnBasicXlsx.textContent;
-          btnBasicXlsx.textContent = '✓ Basic Excel Exported!';
+          btnBasicXlsx.textContent = '✓';
           setTimeout(() => (btnBasicXlsx.textContent = orig), 2000);
         } catch (err) {
           console.error('Basic Excel export failed:', err);
@@ -4607,7 +4573,7 @@
         try {
           window.SGXlsxExport.exportCrude500WExcel(project);
           const orig = btnCrudeXlsx.textContent;
-          btnCrudeXlsx.textContent = '✓ Crude Excel Exported!';
+          btnCrudeXlsx.textContent = '✓';
           setTimeout(() => (btnCrudeXlsx.textContent = orig), 2000);
         } catch (err) {
           console.error('Crude Excel export failed:', err);
@@ -4622,7 +4588,7 @@
         try {
           window.SGXlsxExport.exportSimplifiedAuditExcel(project);
           const orig = btnSimpXlsx.textContent;
-          btnSimpXlsx.textContent = '✓ Audit Exported!';
+          btnSimpXlsx.textContent = '✓';
           setTimeout(() => (btnSimpXlsx.textContent = orig), 2000);
         } catch (err) {
           console.error('Simplified Audit export failed:', err);
@@ -4653,7 +4619,7 @@
         try {
           await window.SGCalcStatement.exportWord(project, csEval());
           const orig = btnCsDoc.textContent;
-          btnCsDoc.textContent = '✓ Downloaded';
+          btnCsDoc.textContent = '✓';
           setTimeout(() => (btnCsDoc.textContent = orig), 2000);
         } catch (err) {
           console.error(err);
@@ -4672,7 +4638,7 @@
         const simRes = project.appMode === 'simple' ? window.SGPhysics.evaluateSimpleMode(project) : null;
         window.SGReport.exportWordCalcNote(project, activeSc.result, allScenarios, simRes);
         const orig = btnWord.textContent;
-        btnWord.textContent = '✓ Word Downloaded!';
+        btnWord.textContent = '✓';
         setTimeout(() => (btnWord.textContent = orig), 2000);
       });
     }
@@ -4687,6 +4653,43 @@
       const allScenarios = window.SGPhysics.evaluateAllScenarios(project);
       const activeSc = allScenarios.find((s) => s.id === project.activeScenario) || allScenarios[0];
       triggerConfiguredPrint(activeSc.result, allScenarios);
+    });
+
+    // Project / Export drop-down menus
+    const menus = [
+      [document.getElementById('btn-project-menu'), document.getElementById('project-menu')],
+      [document.getElementById('btn-export-menu'), document.getElementById('export-menu')],
+    ].filter(([b, m]) => b && m);
+    const closeMenus = (except) => menus.forEach(([b, m]) => {
+      if (m === except) return;
+      m.hidden = true;
+      b.setAttribute('aria-expanded', 'false');
+    });
+    menus.forEach(([b, m]) => {
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const open = m.hidden;
+        closeMenus(m);
+        m.hidden = !open;
+        b.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) {
+          const first = m.querySelector('.drop-item, .exp-fmt');
+          if (first) first.focus();
+        }
+      });
+      m.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (ev.target.closest('.drop-item, .exp-fmt')) setTimeout(() => closeMenus(), 700);
+      });
+    });
+    document.addEventListener('click', () => closeMenus());
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      const open = menus.find(([, m]) => !m.hidden);
+      if (open) {
+        closeMenus();
+        open[0].focus();
+      }
     });
 
     // Mobile Menu & Slide-Over Inspector Drawer controls
@@ -4852,7 +4855,7 @@
             </tbody>
           </table>
           <div class="notice-box" style="font-size:11.5px;">
-            <strong>Tip for Excel Export:</strong> Clicking <strong>📊 Export Excel (.xlsx)</strong> automatically embeds this exact live Step-by-Step Worked Calculation Breakdown and all cell/standard source references on Tab <strong><code>08_Calc_Help_&amp;_Method</code></strong>!
+            <strong>Tip for Excel Export:</strong> Exporting the <strong>⬇ Export → Full Workbook</strong> automatically embeds this exact live Step-by-Step Worked Calculation Breakdown and all cell/standard source references on Tab <strong><code>08_Calc_Help_&amp;_Method</code></strong>!
           </div>
           <div style="display:flex;justify-content:flex-end;gap:8px;">
             <button class="btn btn-primary" id="calc-help-ok">Close Help</button>
@@ -4904,11 +4907,11 @@
             </div>
             <div class="privacy-item">
               <h4>3. Manual File Exports (Excel .xlsx / JSON / CSV / SVG / Print PDF)</h4>
-              <p>Clicking <strong>Export Excel (.xlsx)</strong>, <strong>Save JSON</strong>, <strong>CSV</strong>, <strong>Export SVG</strong>, or <strong>Print / PDF</strong> generates files locally in your browser's memory and saves them directly to your computer—nothing is uploaded.</p>
+              <p>Everything in the <strong>⬇ Export</strong> and <strong>📁 Project</strong> menus (and <strong>Export SVG</strong>) generates files locally in your browser's memory and saves them directly to your computer—nothing is uploaded.</p>
             </div>
             <div class="privacy-item">
-              <h4>4. How "Share Link" Works (#data= URL Fragment)</h4>
-              <p>Clicking <strong>Share Link</strong> encodes your project JSON into the browser URL hash (<code>#data=...</code>). Although URL hash fragments are not sent in standard HTTP requests to servers, <strong>anyone who receives that link can decode the project data inside it</strong>. Only share links containing non-sensitive, anonymised board data.</p>
+              <h4>4. How "Copy share link" Works (#data= URL Fragment)</h4>
+              <p><strong>📁 Project → Copy share link</strong> encodes your project JSON into the browser URL hash (<code>#data=...</code>). Although URL hash fragments are not sent in standard HTTP requests to servers, <strong>anyone who receives that link can decode the project data inside it</strong>. Only share links containing non-sensitive, anonymised board data.</p>
             </div>
             <div class="privacy-item">
               <h4>5. Version Tracking &amp; Updates</h4>

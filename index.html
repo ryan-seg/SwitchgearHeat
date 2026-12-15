@@ -49,21 +49,56 @@
           <option value="blank">Blank Starter Board</option>
           <option value="reset">↺ Reset All Saved Data to Default</option>
         </select>
-        <button id="btn-save-json" class="btn btn-secondary" title="Save project as JSON">Save JSON</button>
-        <button id="btn-load-json" class="btn btn-secondary" title="Load project from JSON">Load JSON</button>
+        <div class="menu-wrap">
+          <button id="btn-project-menu" class="btn btn-secondary" aria-haspopup="true" aria-expanded="false" title="Save, open or share this project">📁 Project ▾</button>
+          <div id="project-menu" class="drop-menu" role="menu" hidden>
+            <button id="btn-save-json" class="drop-item" role="menuitem"><b>Save project</b><span>Download the whole project as a .json file</span></button>
+            <button id="btn-load-json" class="drop-item" role="menuitem"><b>Open project</b><span>Load a previously saved .json file</span></button>
+            <button id="btn-share-link" class="drop-item" role="menuitem"><b>Copy share link</b><span>A web link that opens this switchboard</span></button>
+          </div>
+        </div>
         <input id="file-load-json" type="file" accept=".json" style="display:none" />
-        <button id="btn-share-link" class="btn btn-secondary" title="Copy shareable web URL containing this switchboard">Share Link</button>
-        <button id="btn-cooling-pdf" class="btn btn-primary" title="Switchroom Cooling Estimate: total switchgear heat by source with method and evidence, room heat balance, and whether natural ventilation is enough or what fans / air conditioning are needed and how much. Opens ready to print / save as PDF.">❄ Cooling Estimate (PDF)</button>
-        <button id="btn-cooling-xlsx" class="btn btn-primary" title="Switchroom Cooling Estimate as a one-sheet Excel file with live formulas: edit the heat or room inputs and the cooling verdict recalculates.">❄ Cooling Estimate (.xlsx)</button>
-        <button id="btn-export-xlsx" class="btn btn-primary" title="Export live project directly into the 10-sheet macro-free protected Excel workbook (.xlsx) with Live SLD & GA Heat Maps">📊 Export Excel (.xlsx)</button>
-        <button id="btn-export-basic-xlsx" class="btn btn-secondary" title="Export Basic Single-Sheet Vertical Excel (.xlsx): High-Level GA -> Busbar CSA & Section Resistance -> Devices, Star-Delta & VSD Breakdown -> Room Cooling (Vreq, ACH, Vnat, Air Density, cp & Sources)">📋 Basic Excel (.xlsx)</button>
-        <button id="btn-export-crude-xlsx" class="btn btn-secondary" title="Export Crude (~500 W) Single-Sheet Excel (.xlsx): Busbar Power (HBB & VBB, no links/joints) + Devices + Thermal Calcs rounded to nearest 500 W">⚡ Crude ~500W (.xlsx)</button>
-        <button id="btn-export-simple-xlsx" class="btn btn-secondary" title="Export a freely modifiable 3-sheet Simplified Audit Excel (.xlsx): Editable GA with unique Busbar Refs & Kirchhoff explanation, Busbar Heat Breakdown, and Devices/DOL/VSD Formula Breakdown">📑 Simplified Audit (.xlsx)</button>
-        <button id="btn-calc-statement" class="btn btn-primary" title="Heat Loss Calculation Statement: front elevation, busbar resistance per metre, HBB &amp; VBB segment heat, every reference's device and components with sources, total heat and room cooling verdict. Opens ready to print / save as PDF.">🧾 Calc Statement (PDF)</button>
-        <button id="btn-calc-statement-doc" class="btn btn-secondary" title="Heat Loss Calculation Statement as a Word document (.doc)">🧾 Calc Statement (.doc)</button>
-        <button id="btn-export-word" class="btn btn-secondary" title="Download formatted Engineering Calculation Note (.doc for Microsoft Word) matching Section 6.1 / 6.2 / Appendix A layout">📝 Word Calc (.doc)</button>
-        <button id="btn-export-csv" class="btn btn-secondary" title="Export flat CSV table">CSV</button>
-        <button id="btn-print-report" class="btn btn-secondary" title="Print or Save Engineering Report as PDF">Print / PDF</button>
+        <div class="menu-wrap">
+          <button id="btn-export-menu" class="btn btn-primary" aria-haspopup="true" aria-expanded="false" title="Reports and spreadsheets">⬇ Export ▾</button>
+          <div id="export-menu" class="drop-menu export-menu" role="menu" hidden>
+            <div class="exp-hint">All outputs use the scenario selected in the bar below. <b>Not sure?</b> Start with the Cooling Estimate; send the Calculation Statement for review.</div>
+            <div class="exp-row">
+              <div class="exp-text"><b>❄ Cooling Estimate</b><span>The quick answer: total heat, whether natural ventilation is enough or what fans or air-con are needed and how much. Every figure numbered in a calculation register.</span></div>
+              <div class="exp-fmts"><button id="btn-cooling-pdf" class="exp-fmt" role="menuitem">PDF</button><button id="btn-cooling-xlsx" class="exp-fmt" role="menuitem">Excel</button></div>
+            </div>
+            <div class="exp-row">
+              <div class="exp-text"><b>🧾 Calculation Statement</b><span>Full referenced calculation for review: front view, every busbar segment and every device by component, with datasheet sources and evidence grades.</span></div>
+              <div class="exp-fmts"><button id="btn-calc-statement" class="exp-fmt" role="menuitem">PDF</button><button id="btn-calc-statement-doc" class="exp-fmt" role="menuitem">Word</button></div>
+            </div>
+            <div class="exp-row">
+              <div class="exp-text"><b>📝 Engineering Report</b><span>Formatted calculation note with the sections, scenarios and sign-off you choose in the Report tab.</span></div>
+              <div class="exp-fmts"><button id="btn-print-report" class="exp-fmt" role="menuitem">PDF</button><button id="btn-export-word" class="exp-fmt" role="menuitem">Word</button></div>
+            </div>
+            <div class="exp-row">
+              <div class="exp-text"><b>📊 Full Workbook</b><span>The 10-sheet protected CEI-TH-001 Excel workbook with SLD and GA heat maps.</span></div>
+              <div class="exp-fmts"><button id="btn-export-xlsx" class="exp-fmt" role="menuitem">Excel</button></div>
+            </div>
+            <details class="exp-more">
+              <summary>More formats (older spreadsheets and raw data)</summary>
+              <div class="exp-row">
+                <div class="exp-text"><b>Simplified Audit</b><span>3 editable sheets: GA with busbar references, busbar heat, device formulas.</span></div>
+                <div class="exp-fmts"><button id="btn-export-simple-xlsx" class="exp-fmt" role="menuitem">Excel</button></div>
+              </div>
+              <div class="exp-row">
+                <div class="exp-text"><b>Basic calculation</b><span>One sheet, top to bottom: GA, busbars, devices, room cooling.</span></div>
+                <div class="exp-fmts"><button id="btn-export-basic-xlsx" class="exp-fmt" role="menuitem">Excel</button></div>
+              </div>
+              <div class="exp-row">
+                <div class="exp-text"><b>Crude ~500 W screening</b><span>One sheet, total rounded to the nearest 500 W; links and joints left out. Superseded by the Cooling Estimate.</span></div>
+                <div class="exp-fmts"><button id="btn-export-crude-xlsx" class="exp-fmt" role="menuitem">Excel</button></div>
+              </div>
+              <div class="exp-row">
+                <div class="exp-text"><b>Data table</b><span>Flat list of every device and busbar result, for your own analysis.</span></div>
+                <div class="exp-fmts"><button id="btn-export-csv" class="exp-fmt" role="menuitem">CSV</button></div>
+              </div>
+            </details>
+          </div>
+        </div>
       </div>
     </header>
 

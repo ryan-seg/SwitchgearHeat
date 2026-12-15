@@ -9,7 +9,8 @@ An interactive, 100% static web-hostable engineering application for estimating 
 - **4 Live Scenarios:** Normal (N), N-1 Firm Supply Transfer (A-Side supplying B-Side board via Interconnector), Normal + Future Capacity, and Worst-Case (N-1 + Future).
 - **Click-to-Analyse Every Calculated Value:** Click any KPI card, busbar resistance/W/m readout, segment row, or device loss to view the governing equation, substituted inputs, step-by-step intermediate arithmetic, engineering commentary, and one-click **Copy Worked Calc**.
 - **Typical Values & Examples on Every Input:** Inline guidance across all busbar, cubicle, device, starter, interconnector, and board config fields.
-- **Shareable URLs & Exports:** Copy a shareable web link (`#data=...`), save/load JSON, export Excel-ready CSV, export SLD/GA SVGs, or print a formatted PDF engineering report.
+- **Project menu:** save / open the project as JSON, or copy a share link (`#data=...`).
+- **Export menu:** every report and spreadsheet in one place, grouped by purpose (see *Which output?* below). SLD/GA drawings export as SVG from their own tabs.
 
 ---
 
@@ -35,8 +36,19 @@ Because this application is 100% static HTML/CSS/JavaScript with zero external C
 
 ---
 
+## Which output?
+Everything is under **⬇ Export** in the top bar and uses the scenario selected in the scenario bar.
+
+| Output | Use it for | Formats |
+|---|---|---|
+| **Cooling Estimate** | The quick answer: total heat, natural ventilation vs fans vs air-con and how much. Every figure is numbered in a calculation register. | PDF, Excel |
+| **Calculation Statement** | Full referenced calculation for review or submission: front view, every busbar segment, every device by component, datasheet sources. | PDF, Word |
+| **Engineering Report** | Formatted calculation note with the sections, scenarios and sign-off set in the Report tab. | PDF, Word |
+| **Full Workbook** | The 10-sheet protected CEI-TH-001 Excel workbook with SLD and GA heat maps. | Excel |
+| *More formats:* Simplified Audit, Basic calculation, Crude ~500 W, Data table | Older spreadsheet layouts kept for existing users, and a flat CSV of results. The Crude ~500 W sheet is superseded by the Cooling Estimate. | Excel, CSV |
+
 ## Switchroom Cooling Estimate
-The **❄ Cooling Estimate** buttons (toolbar and Report tab) give a short screening output for the active scenario, as a print-ready page (PDF) or a one-sheet Excel file:
+**Export → Cooling Estimate** gives a short screening output for the active scenario, as a print-ready page (PDF) or a one-sheet Excel file:
 
 1. **The answer first:** natural ventilation sufficient / mechanical ventilation required / active cooling required, plus how much (louvre free area, fan L/s and m³/h, or cooling kW).
 2. **Heat generated:** grouped by source (busbars, links and joints, incomers, feeders, DOL, star-delta, soft starters, VSDs, auxiliaries). Each group shows how it is calculated, its watts and share, and its evidence (manufacturer datasheet %, typical %, allowance %).
@@ -49,7 +61,7 @@ In the Excel version the register is a second sheet, `Calc_Register`, whose rows
 
 ## Heat Loss Calculation Statement
 
-The **🧾 Calc Statement** buttons produce one referenced calculation document (print/PDF or Word `.doc`) in this order:
+**Export → Calculation Statement** produces one referenced calculation document (print/PDF or Word `.doc`) in this order:
 
 1. Simplified front elevation: every compartment reference, tier heights, column widths, overall width / height / depth.
 2. Busbar resistance per metre: ρ₂₀ → R<sub>DC</sub> → temperature correction → AC factor → R<sub>AC</sub> for the HBB and each vertical busbar size.
